@@ -34,6 +34,8 @@ HOME = Path.home()
 REPO = Path(__file__).resolve().parents[2]
 CFG_DIR = HOME / ".config" / "blacklab-desktop"
 STATE = HOME / ".local" / "state" / "blacklab-desktop" / "health"
+# one line left by the nightly restic run to local drives (~/.local/bin/area52-backup): "<iso time> name=ok name=missing ..."
+DRIVE_BACKUP_STATUS = HOME / ".local" / "state" / "area52-backup.status"
 COMP = f"http://127.0.0.1:{os.environ.get('BLACKLAB_DESKTOP_PORT', '8770')}"
 OLLAMA = "http://127.0.0.1:11434"
 ADB = shutil.which("adb") or str(HOME / "Android/Sdk/platform-tools/adb")
@@ -521,10 +523,27 @@ def dir_size(p: Path, timeout=600) -> int:
         return 0
 
 
+def extra_mounts(proc_mounts: str) -> list[str]:
+    """Real drives mounted under /mnt or /media (backup disks, sticks) — tmpfs, loop and snap mounts are left out."""
+    out = []
+    for line in proc_mounts.splitlines():
+        parts = line.split()
+        if len(parts) < 2 or not parts[0].startswith("/dev/") or parts[0].startswith("/dev/loop"):
+            continue
+        mp = parts[1].replace("\\040", " ")
+        if mp.startswith(("/mnt/", "/media/")):
+            out.append(mp)
+    return sorted(set(out))
+
+
 def check_storage(s: Scan, deep: bool):
     A = "Storage"
     hist = load_json(STATE / "storage.json", {})
-    for mount in sorted({"/", str(HOME)}):
+    try:
+        extras = extra_mounts(Path("/proc/mounts").read_text())
+    except OSError:
+        extras = []
+    for mount in ["/"] + ([str(HOME)] if str(HOME) != "/" else []) + extras:
         du = shutil.disk_usage(mount)
         st = os.statvfs(mount)
         free_frac = du.free / du.total
@@ -750,10 +769,38 @@ def check_backup(s: Scan):
               "Add an offsite repository to ~/.config/blacklab-backup/repos, then blacklab-backup.sh --init")
 
 
+def check_drive_backups(s: Scan):
+    """The nightly restic copy to the USB sticks and the internal backup drive. Silent where it isn't set up."""
+    A = "Data"
+    try:
+        line = DRIVE_BACKUP_STATUS.read_text().strip()
+        at = DRIVE_BACKUP_STATUS.stat().st_mtime
+    except OSError:
+        return
+    targets = dict(t.split("=", 1) for t in line.split()[1:] if "=" in t)
+    if not targets:
+        return
+    age = time.time() - at
+    bad = [n for n, v in targets.items() if v not in ("ok", "missing")]
+    missing = [n for n, v in targets.items() if v == "missing"]
+    good = [n for n, v in targets.items() if v == "ok"]
+    if bad:
+        s.add(A, FAIL, f"Drive backup failed for {', '.join(bad)}", f"Ran {ago(at)}.", "tail -40 ~/.local/state/area52-backup.log")
+    if age > 3 * 86400:
+        s.add(A, FAIL, f"Drive backups last ran {ago(at)}", fix="systemctl --user status area52-backup.timer")
+    for n in missing:
+        s.add(A, WARN, f"Backup drive {n} wasn't plugged in at the last backup",
+              "Its copy is falling behind.", f"Plug it back in — it mounts at /mnt/{n} and catches up the next night")
+    if good and not bad and age <= 3 * 86400:
+        s.add(A, OK if age < 36 * 3600 and not missing else WARN,
+              f"Drive backups: {ago(at)} to {len(good)} drive(s) ({', '.join(good)})")
+
+
 def full_scan(deep=True) -> Scan:
     s = Scan()
     for area, fn in (("Desktop AI", check_companion), ("Desktop AI", check_ollama), ("Phone link", check_phone),
-                     ("Services", check_services), ("System", check_system), ("Data", check_data), ("Data", check_backup)):
+                     ("Services", check_services), ("System", check_system), ("Data", check_data), ("Data", check_backup),
+                     ("Data", check_drive_backups)):
         s.guarded(area, fn)
     s.guarded("Storage", lambda sc: check_storage(sc, deep))
     return s

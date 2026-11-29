@@ -382,12 +382,14 @@ function localAssistant(text) {
 async function ask(text) {
   text = text.trim(); if (!text) return;
   pushChat({ user: true, text });
+  const vs = voiceSwitch(text);
+  if (vs) { pushChat({ user: false, text: vs.text, source: 'Voice' }); if (S.ui.speak && !Talk.on) speak(vs.text, text, vs.persona); return vs; }
   const target = S.ui.target;
   // Pages of this UI are opened here rather than sent anywhere
   if (/^(open|go to|show)( the| my)? (dashboard|assistant|tasks|to-?do|schedule|calendar|documents|education|journal|recordings|phone files|settings|connect|desktop tools)$/i.test(text) ||
       /^(show|open) \w+ settings$|^search settings for /i.test(text)) {
     const local = localAssistant(text);
-    if (local) { pushChat({ user: false, text: local, source: 'This browser' }); return; }
+    if (local) { pushChat({ user: false, text: local, source: 'This browser' }); return { text: local }; }
   }
   try {
     let r = null;
@@ -402,10 +404,12 @@ async function ask(text) {
       r = { text: localAssistant(text) || 'Not connected to the phone. Pair it under Connect, sign in with Google, or start the desktop companion.', source: 'This browser' };
     }
     pushChat({ user: false, text: r.text, source: r.source, links: r.links || [], provider: r.provider || providerOf(r.source), error: !!r.error });
-    if (S.ui.speak) speak(r.text);
+    if (S.ui.speak && !Talk.on) speak(r.text, text);
     if (S.mode === 'phone') setTimeout(() => loadFromPhone().catch(() => {}), 400);
+    return r;
   } catch (e) {
     pushChat({ user: false, text: 'Hit a snag: ' + e.message, source: 'Error' });
+    return { text: 'Sorry, I hit a snag: ' + e.message };
   }
 }
 
@@ -434,20 +438,197 @@ function modelOptions() {
 }
 
 let audio = null;
-async function speak(text) {
-  const clean = text.replace(/[•*_#`]/g, '').slice(0, 600);
+/** “switch to the narrator / the buddy / voices automatically” → which voice this device uses (companion personas.py). */
+const VOICE_SWITCH = [
+  [/^(please )?((switch|change|go) (back )?(to )?|use )?(the )?narrator( voice)?( please)?$/i, 'narrator', 'Narrator here. I’ll take it from now on.'],
+  [/^(please )?((switch|change|go) (back )?(to )?|use )?(the )?buddy( voice)?( please)?$/i, 'buddy', 'Buddy’s back. Let’s hang.'],
+  [/^((switch|change) voices? automatically|(use )?(the )?auto(matic)? voices?|(pick|choose) the voice (for me|yourself))$/i, 'auto', 'Okay, I’ll pick the voice that fits each answer.'],
+];
+function voiceSwitch(text) {
+  const t = String(text || '').trim().replace(/[.!?,]+$/, '');
+  const hit = VOICE_SWITCH.find(([rx]) => rx.test(t));
+  if (!hit) return null;
+  S.ui.persona = hit[1]; saveUi();
+  return { text: hit[2], source: 'Voice', persona: hit[1] === 'auto' ? '' : hit[1] };
+}
+/** Say a reply out loud; resolves when it has finished (or was stopped), so a conversation can listen again.
+ *  prompt (the question) lets the companion choose the narrator or the buddy; persona forces one. */
+async function speak(text, prompt = '', persona = '') {
+  stopSpeaking();
+  const clean = String(text || '').replace(/https?:\/\/\S+/g, 'the link').replace(/[•*_#`>|]/g, '').replace(/\s+/g, ' ').trim().slice(0, 1200);
+  if (!clean) return;
+  const engine = S.ui.voiceEngine || 'auto';
   try {
-    if (Companion.ok && S.companion?.eleven && S.ui.voiceEngine !== 'browser') {
-      const blob = await Companion.req('/local/tts', { text: clean });
-      if (blob instanceof Blob && blob.size > 0) { audio?.pause(); audio = new Audio(URL.createObjectURL(blob)); await audio.play(); return; }
+    if (Companion.ok && engine !== 'browser' && (S.companion?.eleven || S.companion?.piper)) {
+      const blob = await Companion.req('/local/tts', { text: clean, engine: engine === 'piper' ? 'piper' : 'eleven', prompt: String(prompt || '').slice(0, 600), persona: persona || S.ui.persona || 'auto' });
+      if (blob instanceof Blob && blob.size > 0) {
+        const a = audio = new Audio(URL.createObjectURL(blob));
+        await new Promise((res) => { a.onended = a.onerror = a.onpause = res; a.play().catch(res); });
+        URL.revokeObjectURL(a.src);
+        return;
+      }
     }
   } catch { /* fall back */ }
   if ('speechSynthesis' in window) {
-    speechSynthesis.cancel();
     const u = new SpeechSynthesisUtterance(clean); u.rate = 1; u.pitch = 0.9;
     const v = speechSynthesis.getVoices().find((x) => /en-US/i.test(x.lang) && /male|guy|david|alex|daniel/i.test(x.name)); if (v) u.voice = v;
-    speechSynthesis.speak(u);
+    await new Promise((res) => {
+      const cap = setTimeout(res, 4000 + clean.length * 90); // some Linux voices never fire onend
+      u.onend = u.onerror = () => { clearTimeout(cap); res(); };
+      speechSynthesis.speak(u);
+    });
   }
+}
+function stopSpeaking() {
+  if (audio) { audio.pause(); audio = null; }
+  if ('speechSynthesis' in window) speechSynthesis.cancel();
+}
+
+/**
+ * Talk: hands-free voice conversation with the assistant.
+ * Tap the mic once and just speak. It hears when you start and stop, transcribes on this computer
+ * (Whisper in the companion — the audio never leaves the machine), sends it, speaks the reply,
+ * then listens again. Tap the mic, press Esc, or say “stop listening” to end.
+ * Half-duplex on purpose: it doesn't listen while it's talking, so it never answers its own voice.
+ */
+const Talk = {
+  on: false, state: 'off', stream: null, ctx: null, rec: null, timer: null,
+  device: /Android/i.test(navigator.userAgent) ? 'Tablet' : 'Desktop',
+  /** Tell every Talk screen (the tablet mirrors the desktop and vice versa); fire and forget. */
+  post(ev) { if (Companion.ok) fetch(Companion.base + '/local/voice/event', { method: 'POST', headers: { 'X-BlackLab': '1', 'Content-Type': 'application/json' }, body: JSON.stringify({ device: this.device, ...ev }) }).catch(() => {}); },
+  get supported() { return !!(navigator.mediaDevices?.getUserMedia && window.MediaRecorder); },
+  get localStt() { return Companion.ok && S.companion?.stt?.available; },
+  set(state, note) {
+    this.state = state;
+    const label = { off: '', loading: 'Loading the speech engine…', listening: 'Listening — go ahead', hearing: 'Hearing you…', thinking: 'Thinking…', speaking: 'Speaking — Esc to skip', error: note || 'Mic problem' }[state] ?? state;
+    const el = $('#talkState'); if (el) { el.textContent = note && state !== 'error' ? label + ' · ' + note : label; el.dataset.state = state; }
+    const m = $('#micBtn'); if (m) { m.classList.toggle('on', this.on); m.dataset.state = state; m.title = this.on ? 'End conversation' : 'Talk (hands-free)'; }
+    if (this.on || state === 'off' || state === 'error') { paintStation({ state, device: this.device, note }, true); this.post({ state, note: state === 'error' ? note : '' }); }
+    this.pip(state);
+  },
+  /** A small floating bubble while a conversation runs and its full controls aren't on screen (any page). */
+  pip(state) {
+    let p = document.getElementById('talkPip');
+    const show = this.on && !$('#talkOrb') && !$('#micBtn');
+    if (!show) { p?.remove(); return; }
+    if (!p) { p = document.createElement('button'); p.id = 'talkPip'; p.className = 'talk-pip'; p.title = 'End conversation'; p.onclick = () => this.stop(); document.body.appendChild(p); }
+    p.dataset.state = state; p.textContent = '🎙 ' + (STATION_WORDS[state] || state);
+  },
+  async start() {
+    if (this.on) return;
+    if (!this.supported || !this.localStt) return this.browserOnce();
+    try {
+      this.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } });
+    } catch (e) {
+      this.on = false; this.set('error', e.name === 'NotAllowedError' ? 'Microphone blocked — allow it in the browser’s site settings' : 'No microphone found (' + e.message + ')');
+      return;
+    }
+    this.on = true;
+    this.ctx = new (window.AudioContext || window.webkitAudioContext)();
+    this.src = this.ctx.createMediaStreamSource(this.stream);
+    this.an = this.ctx.createAnalyser(); this.an.fftSize = 1024; this.src.connect(this.an);
+    this.buf = new Float32Array(this.an.fftSize);
+    this.ctx.resume?.().catch(() => {});
+    if (S.companion.stt.state !== 'ready') {
+      this.set('loading', 'first time takes ~20 s');
+      try { S.companion.stt = await Companion.req('/local/stt/warm', {}); }
+      catch (e) { const err = e.message; this.stop(); this.set('error', 'Speech engine: ' + err); return; }
+      if (!this.on) return;
+    }
+    this.listen();
+  },
+  stop() {
+    this.on = false; clearInterval(this.timer); this.timer = null;
+    try { this.rec?.state === 'recording' && this.rec.stop(); } catch { /* already stopped */ }
+    this.rec = null; this.stream?.getTracks().forEach((t) => t.stop()); this.stream = null;
+    this.ctx?.close().catch(() => {}); this.ctx = null;
+    stopSpeaking(); this.set('off');
+  },
+  toggle() { this.on ? this.stop() : this.start(); },
+  level() { this.an.getFloatTimeDomainData(this.buf); let s = 0; for (const x of this.buf) s += x * x; return Math.sqrt(s / this.buf.length); },
+  /** One turn: record, wait for speech, end it after ~0.9 s of quiet, then hand it to Whisper. */
+  listen() {
+    if (!this.on) return;
+    this.set('listening');
+    const chunks = []; const type = ['audio/webm;codecs=opus', 'audio/ogg;codecs=opus', 'audio/webm'].find((t) => MediaRecorder.isTypeSupported(t)) || '';
+    const rec = this.rec = new MediaRecorder(this.stream, type ? { mimeType: type } : {});
+    rec.ondataavailable = (e) => e.data.size && chunks.push(e.data);
+    let floor = 0, frames = 0, loud = 0, heard = false, quietMs = 0, spokeMs = 0, t0 = Date.now();
+    rec.onstop = () => {
+      if (!this.on || rec !== this.rec) return;
+      if (heard && spokeMs >= 250) this.hear(new Blob(chunks, { type: rec.mimeType || 'audio/webm' }));
+      else this.listen(); // nothing said: start a fresh clip so it never grows huge
+    };
+    rec.start(250);
+    clearInterval(this.timer);
+    this.timer = setInterval(() => {
+      if (!this.on || rec.state !== 'recording') return clearInterval(this.timer);
+      const v = this.level(); frames++;
+      if (frames <= 8) { floor = Math.max(floor, v); return; } // ~0.4 s to learn the room's noise
+      floor = heard ? floor : floor * 0.98 + v * 0.02;
+      const thr = Math.max(0.012, floor * 2.8);
+      if (v > thr) { loud++; quietMs = 0; if (loud >= 3 && !heard) { heard = true; this.set('hearing'); } if (heard) spokeMs += 50; }
+      else { loud = 0; if (heard) quietMs += 50; }
+      const age = Date.now() - t0;
+      if ((heard && quietMs >= 900) || (heard && age > 60000) || (!heard && age > 25000)) { clearInterval(this.timer); rec.stop(); }
+    }, 50);
+  },
+  async hear(blob) {
+    this.set('thinking');
+    let text = '';
+    try {
+      const r = await fetch(Companion.base + '/local/stt', { method: 'POST', headers: { 'X-BlackLab': '1', 'Content-Type': blob.type }, body: blob });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(j.error || 'speech engine ' + r.status);
+      text = j.text || '';
+    } catch (e) {
+      this.set('error', 'Couldn’t transcribe: ' + e.message); toast('Voice: ' + e.message);
+      if (this.on) setTimeout(() => this.listen(), 1500);
+      return;
+    }
+    if (!this.on) return;
+    text = text.trim().replace(/\.+$/, ''); // Whisper punctuates; commands like “open the dashboard” shouldn't care
+    if (!text) return this.listen();
+    if (/^(stop listening|stop talking|end (the )?conversation|that'?s all|goodbye|good bye|bye,? black ?lab)[.!]?$/i.test(text)) {
+      pushChat({ user: true, text }); pushChat({ user: false, text: 'Okay — talk soon.', source: 'Voice' });
+      await speak('Okay, talk soon.'); return this.stop();
+    }
+    const r = await ask(text);
+    this.post({ you: text, ai: r?.text || '', source: r?.source || '' });
+    if (!this.on) return;
+    if (r?.text) { this.set('speaking'); await speak(r.text, text, r.persona); }
+    if (this.on) this.listen();
+  },
+  /** No companion Whisper: the browser's own recognizer, one utterance at a time (Chrome sends that audio to Google). */
+  browserOnce() {
+    const R = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!R) { this.set('error', 'Start the desktop companion for voice — this browser has no speech recognition of its own.'); return; }
+    const input = $('#chatIn'); const r = new R(); const m = $('#micBtn');
+    r.lang = 'en-US'; r.interimResults = true; m?.classList.add('on');
+    r.onresult = (e) => { if (input) input.value = [...e.results].map((x) => x[0].transcript).join(''); if (e.results[e.results.length - 1].isFinal) { m?.classList.remove('on'); const v = input.value; input.value = ''; ask(v); } };
+    r.onerror = r.onend = () => m?.classList.remove('on');
+    r.start();
+  },
+};
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && Talk.on && Talk.state === 'speaking') stopSpeaking(); });
+
+/** Talk station (#/talk): one big button and the live conversation — made for the Moto Tab beside the desk,
+ *  works on any screen. When this device isn't talking it mirrors whichever device is (from /local/voice/feed). */
+const STATION_WORDS = { off: 'Tap to talk', loading: 'Waking up the ears…', listening: 'Listening', hearing: 'Hearing you…', thinking: 'Thinking…', speaking: 'Speaking', error: 'Mic problem' };
+function paintStation(st, mine) {
+  const orb = $('#talkOrb'); if (!orb) return;
+  const state = st?.state || 'off';
+  orb.dataset.state = state; orb.classList.toggle('mine', !!mine && Talk.on);
+  $('#talkBig').textContent = state === 'error' ? (st.note || STATION_WORDS.error) : STATION_WORDS[state] || state;
+  $('#talkWho').textContent = Talk.on ? 'This ' + Talk.device.toLowerCase() + ' is listening · tap to end · say “stop listening”'
+    : state !== 'off' && state !== 'error' && st.device ? 'Conversation on the ' + st.device.toLowerCase() + ' · tap to talk here instead'
+    : Companion.ok ? (S.companion?.stt?.available ? 'Speech stays on your computer (Whisper)' : 'Offline speech engine not installed') : 'Desktop companion not reachable';
+}
+function paintTurns(turns) {
+  const box = $('#talkTurns'); if (!box) return;
+  box.innerHTML = turns.slice(-4).map((t) => `<div class="turn"><div class="you">${esc(t.you)}</div>${t.ai ? `<div class="ai">${esc(t.ai)}<span class="src">${esc([t.source, t.device].filter(Boolean).join(' · '))}</span></div>` : ''}</div>`).join('')
+    || '<div class="muted">Your conversation shows up here.</div>';
+  box.scrollTop = box.scrollHeight;
 }
 
 // ------------------------------------------------------------------ navigation
@@ -455,6 +636,7 @@ const NAV = [
   { id: 'dashboard', label: 'Dashboard', ico: '◧' },
   { id: 'timeline', label: 'Timeline', ico: '◷' },
   { id: 'assistant', label: 'Assistant', ico: '✦' },
+  { id: 'talk', label: 'Talk', ico: '◉' },
   { id: 'tasks', label: 'To-Do', ico: '✓' },
   { id: 'calendar', label: 'Schedule', ico: '▦' },
   { id: 'documents', label: 'Documents', ico: '❏' },
@@ -481,7 +663,7 @@ const NAV = [
 
 function go(view, sub = '') { location.hash = '#/' + view + (sub ? '/' + encodeURIComponent(sub) : ''); }
 function readHash() {
-  const [, v, s] = (location.hash || '#/dashboard').split('/');
+  const [, v, s] = (location.hash || (Talk.device === 'Tablet' ? '#/talk' : '#/dashboard')).split('/');
   S.view = NAV.some((n) => n.id === v) ? v : 'dashboard'; S.sub = s ? decodeURIComponent(s) : '';
 }
 function renderNav() {
@@ -931,6 +1113,29 @@ Views.files.bind = async () => {
   } catch (e) { $('#fileList').innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
 };
 
+// ---------------- talk station view (helpers live next to Talk)
+Views.talk = () => `<div class="talk-station">
+  <button class="orb" id="talkOrb" data-state="${Talk.state}" aria-label="Talk"><span class="ring"></span><span class="ico">🎙</span></button>
+  <div class="talk-big" id="talkBig"></div>
+  <div class="small muted" id="talkWho"></div>
+  <div class="talk-turns" id="talkTurns"></div>
+</div>`;
+Views.talk.bind = () => {
+  $('#talkOrb').onclick = () => { if (Talk.on) Talk.stop(); else { stopSpeaking(); Talk.start(); } };
+  let seq = -1, turns = [];
+  const poll = async () => {
+    if (!$('#talkOrb')) return clearInterval(timer);
+    if (!Companion.ok) return paintStation({ state: 'off' });
+    try {
+      const f = await Companion.req('/local/voice/feed?since=' + seq);
+      if (f.changed) { seq = f.seq; turns = f.turns; paintTurns(turns); }
+      if (!Talk.on) paintStation(f.state, false);
+    } catch { /* companion restarting */ }
+  };
+  const timer = setInterval(poll, 1000);
+  paintStation({ state: Talk.state, device: Talk.device }, true); paintTurns(turns); poll();
+};
+
 // ---------------- assistant view
 Views.assistant = () => `<div class="chat">
   <div class="target">
@@ -944,8 +1149,9 @@ Views.assistant = () => `<div class="chat">
   <div class="chat-log" id="chatLog"></div>
   <div class="row wrap" style="margin:8px 0">${['Brief me', "What's due?", "What's on my calendar this week?", 'Search my files for ', 'Check email', 'System status', 'Pull phone backups'].map((q) => `<span class="chip btn" data-q="${esc(q)}">${esc(q.trim())}</span>`).join('')}</div>
   <div class="composer"><textarea id="chatIn" rows="1" placeholder="Ask BlackLab… (Enter to send, Shift+Enter for a new line)"></textarea>
-    ${('webkitSpeechRecognition' in window || 'SpeechRecognition' in window) ? '<button class="ghost mic" id="micBtn" title="Talk">🎙</button>' : ''}
+    ${Talk.supported || 'webkitSpeechRecognition' in window ? `<button class="ghost mic${Talk.on ? ' on' : ''}" id="micBtn" title="${Talk.on ? 'End conversation' : 'Talk (hands-free)'}">🎙</button>` : ''}
     <button id="sendBtn">Send</button></div>
+  <div class="talk-state small" id="talkState" data-state="${Talk.state}"></div>
   <div class="small muted" style="margin-top:6px">${Companion.ok ? 'Desktop companion is running — desktop tasks run locally' + (S.companion?.ollama?.length ? ' with ' + esc(S.ui.model || S.companion.model || S.companion.ollama[0]) + ' (offline)' : '') + '; app tasks go to the phone.' : S.mode === 'phone' ? 'Connected live to the phone assistant.' : S.mode === 'cloud' ? 'Commands are delivered through your Drive.' : 'Not connected — only local navigation commands work.'}</div>
 </div>`;
 function renderChatLog() {
@@ -969,13 +1175,8 @@ Views.assistant.bind = () => {
   if (Companion.ok && !S.models) Companion.req('/local/models').then((r) => { S.models = r; if (!S.ui.model && r.default) S.ui.model = r.default; if (S.view === 'assistant') render(); }).catch(() => { S.models = { models: [] }; });
   $('#clearChat').onclick = async () => { S.chat = []; LS.set('chat', []); if (S.mode === 'phone') await Phone.req('/api/assistant/clear', { body: {} }).catch(() => {}); renderChatLog(); };
   const mic = $('#micBtn');
-  if (mic) mic.onclick = () => {
-    const R = window.SpeechRecognition || window.webkitSpeechRecognition; const r = new R();
-    r.lang = 'en-US'; r.interimResults = true; mic.classList.add('on');
-    r.onresult = (e) => { input.value = [...e.results].map((x) => x[0].transcript).join(''); if (e.results[e.results.length - 1].isFinal) { mic.classList.remove('on'); send(); } };
-    r.onerror = r.onend = () => mic.classList.remove('on');
-    r.start();
-  };
+  if (mic) mic.onclick = () => Talk.toggle();
+  Talk.set(Talk.state);
 };
 
 // ---------------- settings view (every section, from the phone's schema)
@@ -984,7 +1185,8 @@ const LOCAL_SECTION = {
   items: [
     { key: 'theme', label: 'Theme', help: 'Desktop UI theme.', ui: 'choice', options: [{ value: 'auto', label: 'Follow system' }, { value: 'dark', label: 'Dark' }, { value: 'light', label: 'Light' }], default: 'auto' },
     { key: 'speak', label: 'Speak assistant replies', help: 'Uses ElevenLabs through the companion when available, otherwise the browser voice.', ui: 'bool', default: false },
-    { key: 'voiceEngine', label: 'Desktop voice', help: 'Voice for spoken replies on this computer.', ui: 'choice', options: [{ value: 'auto', label: 'ElevenLabs if available' }, { value: 'browser', label: 'Browser voice (offline)' }], default: 'auto' },
+    { key: 'persona', label: 'Reply voice', help: 'The narrator (deep, warm, unhurried) reads briefings, schedules and explanations; the buddy (gravelly, laid-back) takes casual chat and jokes. Or say “switch to the narrator”, “switch to the buddy” or “switch voices automatically”.', ui: 'choice', options: [{ value: 'auto', label: 'Pick for each reply' }, { value: 'narrator', label: 'Always the narrator' }, { value: 'buddy', label: 'Always the buddy' }], default: 'auto' },
+    { key: 'voiceEngine', label: 'Desktop voice', help: 'Voice for spoken replies on this computer. ElevenLabs falls back to Piper (offline, on this computer) when it is out of credits or unreachable.', ui: 'choice', options: [{ value: 'auto', label: 'ElevenLabs, then Piper' }, { value: 'piper', label: 'Piper (offline, private)' }, { value: 'browser', label: 'Browser voice' }], default: 'auto' },
     { key: 'target', label: 'Default assistant target', help: 'Where commands go first.', ui: 'choice', options: [{ value: 'auto', label: 'Auto' }, { value: 'phone', label: 'Phone' }, { value: 'desktop', label: 'Desktop' }], default: 'auto' },
     { key: 'model', label: 'Desktop AI model (Ollama)', help: 'Offline model the companion uses for desktop requests.', ui: 'model', default: '' },
     { key: 'refresh', label: 'Cloud refresh', help: 'Seconds between Drive checks when not linked live.', ui: 'int', min: 15, max: 600, step: 15, unit: 's', default: 30 },
@@ -1613,6 +1815,7 @@ function render(soft) {
   if (soft && S.view === 'terminal' && document.getElementById('termBox')) return; // never wipe a live terminal on a refresh
   if (soft && document.activeElement && $('#view').contains(document.activeElement) && /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName) && S.view !== 'settings') return;
   $('#view').innerHTML = v();
+  if (Talk.on) setTimeout(() => Talk.pip(Talk.state), 0);
   v.bind?.();
   if (S.view + S.sub !== lastView) { lastView = S.view + S.sub; window.BLFX?.countUp($('#view')); }
   $('#sidebar').classList.remove('open');

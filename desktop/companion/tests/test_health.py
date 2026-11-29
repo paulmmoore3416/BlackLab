@@ -2,6 +2,7 @@
 import os
 import sys
 import tempfile
+import time
 import types
 import unittest
 from pathlib import Path
@@ -90,6 +91,61 @@ class ReportBuilderTest(unittest.TestCase):
             raise RuntimeError("nope")
         s.guarded("System", boom)
         self.assertEqual(s.status, "warn")
+
+
+class DriveBackupTest(unittest.TestCase):
+    """The nightly restic run to the USB sticks and internal drive (~/.local/bin/area52-backup) leaves one status line."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.old = H.DRIVE_BACKUP_STATUS
+        H.DRIVE_BACKUP_STATUS = Path(self.tmp.name) / "area52-backup.status"
+
+    def tearDown(self):
+        H.DRIVE_BACKUP_STATUS = self.old
+        self.tmp.cleanup()
+
+    def scan(self, line=None, age_h=1.0):
+        if line is not None:
+            H.DRIVE_BACKUP_STATUS.write_text(line + "\n")
+            t = time.time() - age_h * 3600
+            os.utime(H.DRIVE_BACKUP_STATUS, (t, t))
+        s = H.Scan()
+        H.check_drive_backups(s)
+        return s
+
+    def test_not_installed_is_silent(self):
+        self.assertEqual(self.scan().checks, [])
+
+    def test_all_ok(self):
+        s = self.scan("2026-11-28T01:30:00-06:00 area52=ok area52b=ok blacklab-data=ok")
+        self.assertEqual(s.status, "ok")
+        self.assertIn("3 drive(s)", s.checks[0]["title"])
+
+    def test_missing_stick_is_a_warning_and_named(self):
+        s = self.scan("2026-11-28T01:30:00-06:00 area52=missing area52b=ok blacklab-data=ok")
+        self.assertEqual(s.status, "warn")
+        self.assertTrue(any("area52" in c["title"] and "plugged in" in c["title"] for c in s.checks))
+
+    def test_failed_target_is_a_problem(self):
+        s = self.scan("2026-11-28T01:30:00-06:00 area52=ok area52b=check-failed blacklab-data=failed")
+        self.assertEqual(s.status, "fail")
+        self.assertIn("area52b", s.checks[0]["title"])
+        self.assertIn("blacklab-data", s.checks[0]["title"])
+
+    def test_stale_run_is_a_problem(self):
+        s = self.scan("2026-11-24T01:30:00-06:00 area52=ok", age_h=96)
+        self.assertEqual(s.status, "fail")
+
+
+class ExtraMountsTest(unittest.TestCase):
+    def test_only_real_drives_under_mnt_and_media(self):
+        mounts = ("/dev/sdb2 / ext4 rw 0 0\n"
+                  "/dev/sda1 /mnt/blacklab-data ext4 rw,noatime 0 0\n"
+                  "/dev/sdc1 /media/paul/USB\\040STICK vfat rw 0 0\n"
+                  "tmpfs /mnt/ram tmpfs rw 0 0\n"
+                  "/dev/loop3 /snap/core26/750 squashfs ro 0 0\n")
+        self.assertEqual(H.extra_mounts(mounts), ["/media/paul/USB STICK", "/mnt/blacklab-data"])
 
 
 if __name__ == "__main__":
