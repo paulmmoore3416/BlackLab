@@ -2,6 +2,18 @@
 
 All notable changes to BlackLab are documented here. The project follows [Semantic Versioning](https://semver.org/).
 
+## [Unreleased] — desktop companion 1.17.0
+
+Talk to the desktop AI out loud, hands-free, and have it talk back. The Moto Tab becomes a voice station beside the desk.
+
+### Added
+- **Hands-free voice conversations (Assistant › 🎙, or the new Talk page).** Tap once and just speak: it notices when you start and stop, turns your words into text on this computer (Whisper `small.en` on the GPU, about half a second; the audio never leaves the machine and each clip is deleted right away), answers, speaks the reply, and listens again. Tap again, press Esc, or say "stop listening" to end. It doesn't listen while it's talking, so it never answers its own voice. Works in Chrome and Firefox (the old mic button needed Chrome and sent your voice to Google). Set `"voice": {"stt_model": ...}` in config.json for a different Whisper model.
+- **Offline voice for replies.** Spoken replies use ElevenLabs and fall back to Piper on this computer when ElevenLabs is out of credits or offline. Settings › This desktop › Desktop voice also offers Piper only (private) or the browser voice.
+- **Talk station (#/talk).** A big button and the live conversation, made for the Moto Tab: the tablet opens straight to it, uses its own microphone and speaker, and mirrors a conversation running on the desktop (and the other way round). A small floating bubble shows the state on any other page.
+
+### Fixed
+- **With the Moto Tab plugged in, the phone link went to the tablet.** The desktop linked port 8765, the "copy the vault to the phone" action and the 6-hour Mobile Device scan to whichever USB device was listed first. They now only use a device that has BlackLab installed.
+
 ## [5.20.0] — 2026-11-28
 
 One memory shared by every BlackLab AI, so the assistant remembers you the same on the phone, on the computer and in Obsidian.

@@ -13,6 +13,7 @@ from __future__ import annotations
 import hmac
 import ipaddress
 import os
+import json
 import re
 import urllib.parse
 from pathlib import Path
@@ -44,10 +45,36 @@ def tailnet_peer(addr: str | None) -> bool:
     return ip in (TAILNET_V4 if ip.version == 4 else TAILNET_V6)
 
 
-def tailnet_request_ok(client: str | None, path: str) -> bool:
-    """The Tailscale listener: a tailnet peer, asking for the phone API (/phone/<name>) and nothing else."""
+# What a Talk station (the Moto Tab, by its verified Tailscale name) may use over the tailnet: the page itself
+# and the voice/assistant calls. Never the terminal, files, vault, phone pairing or anything else under /local.
+STATION_LOCAL = {"/local/status", "/local/models", "/local/assistant", "/local/stt", "/local/stt/warm", "/local/tts",
+                 "/local/voice/event", "/local/voice/feed"}
+
+
+def tailnet_request_ok(client: str | None, path: str, station: bool = False) -> bool:
+    """The Tailscale listener: a tailnet peer, asking for the phone API (/phone/<name>) and nothing else —
+    or, for a Talk station, the UI's static files and the STATION_LOCAL calls."""
     p = (path or "").split("?", 1)[0]
-    return tailnet_peer(client) and re.fullmatch(r"/phone/[a-z_]+(?:/[a-z_]+)?", p) is not None
+    if not tailnet_peer(client):
+        return False
+    if re.fullmatch(r"/phone/[a-z_]+(?:/[a-z_]+)?", p):
+        return True
+    if not station or ".." in p or "//" in p or "\\" in p:
+        return False
+    if p in STATION_LOCAL:
+        return True
+    return p == "/" or re.fullmatch(r"/(?:vendor/[\w./-]+|[\w.-]+\.(?:html|js|css|png|webmanifest|json|svg|woff2?))", p) is not None \
+        and not p.startswith(("/local", "/api", "/phone"))
+
+
+def station_name(whois_json: str, allowed: list[str] | tuple[str, ...]) -> str | None:
+    """The Talk station's name when `tailscale whois --json <ip>` says the peer is one of `allowed`, else None."""
+    try:
+        node = json.loads(whois_json or "{}").get("Node") or {}
+    except ValueError:
+        return None
+    name = (node.get("ComputedName") or (node.get("Name") or "").split(".", 1)[0] or "").lower()
+    return name if name and name in {a.lower() for a in allowed} else None
 
 
 def tailscale_ipv4(cli_output: str) -> str | None:

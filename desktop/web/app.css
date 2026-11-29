@@ -171,6 +171,14 @@ textarea { resize: vertical; min-height: 70px; }
 .composer { display: flex; gap: 10px; align-items: flex-end; padding-top: 10px; border-top: 1px solid var(--line); }
 .composer textarea { flex: 1; min-height: 46px; max-height: 160px; border-radius: 22px; padding: 12px 16px; }
 .composer .mic.on { background: var(--danger); }
+.composer .mic[data-state=listening] { background: var(--accent); color: var(--accent-ink); animation: talkPulse 1.6s ease-in-out infinite; }
+.composer .mic[data-state=hearing] { background: var(--danger); color: #fff; }
+.composer .mic[data-state=thinking], .composer .mic[data-state=loading] { opacity: .75; }
+.composer .mic[data-state=speaking] { background: var(--ok, #2e9d5b); color: #fff; }
+.talk-state { min-height: 1.3em; margin-top: 4px; color: var(--muted, #888); }
+.talk-state[data-state=error] { color: var(--danger); }
+@keyframes talkPulse { 50% { box-shadow: 0 0 0 6px var(--accent-soft); } }
+@media (prefers-reduced-motion: reduce) { .composer .mic[data-state=listening] { animation: none; } }
 .target { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 10px; }
 
 /* ---------- palette & toast */
@@ -363,3 +371,30 @@ optgroup.og-gemini { color: var(--gemini); }
 
 /* agent ops: 14-day trend next to a count */
 .ops-spark { letter-spacing: 1px; color: var(--accent, currentColor); white-space: pre; }
+
+/* ---------- talk station (#/talk — the tablet beside the desk) */
+.talk-station { display: flex; flex-direction: column; align-items: center; gap: 14px; max-width: 900px; margin: 0 auto; padding: 24px 12px; min-height: calc(100vh - 140px); }
+.talk-station .orb { position: relative; display: grid; place-items: center; padding: 0; width: min(42vw, 260px); height: min(42vw, 260px); border-radius: 50%; border: 0; cursor: pointer;
+  background: radial-gradient(circle at 35% 30%, var(--accent-soft), transparent 70%), var(--surface-2); box-shadow: 0 0 0 2px var(--accent-soft) inset; transition: background .25s, transform .2s; }
+.talk-station .orb .ico { font-size: min(14vw, 88px); line-height: 1; color: var(--text); }
+.talk-station .orb .ring { position: absolute; inset: -10px; border-radius: 50%; border: 3px solid transparent; }
+.talk-station .orb[data-state=listening] { background: var(--accent); }
+.talk-station .orb[data-state=listening] .ring { border-color: var(--accent); animation: orbBreath 2s ease-in-out infinite; }
+.talk-station .orb[data-state=hearing] { background: var(--danger); transform: scale(1.04); }
+.talk-station .orb[data-state=thinking] .ring, .talk-station .orb[data-state=loading] .ring { border-color: var(--accent) transparent; animation: orbSpin 1s linear infinite; }
+.talk-station .orb[data-state=speaking] { background: var(--ok); }
+.talk-station .orb[data-state=speaking] .ring { border-color: var(--ok); animation: orbBreath .9s ease-in-out infinite; }
+.talk-station .orb:not(.mine)[data-state=listening], .talk-station .orb:not(.mine)[data-state=speaking], .talk-station .orb:not(.mine)[data-state=hearing] { opacity: .8; }
+.talk-big { font-size: clamp(24px, 5vw, 44px); font-weight: 600; text-align: center; }
+.talk-turns { width: 100%; flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 14px; font-size: clamp(16px, 2.4vw, 22px); }
+.talk-turns .you { align-self: flex-end; text-align: right; opacity: .75; }
+.talk-turns .ai { margin-top: 4px; padding: 12px 14px; border-radius: 14px; background: var(--accent-soft); }
+.talk-turns .src { display: block; font-size: 12px; opacity: .6; margin-top: 6px; }
+@keyframes orbBreath { 50% { transform: scale(1.08); opacity: .5; } }
+@keyframes orbSpin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .talk-station .orb .ring { animation: none !important; } }
+.talk-pip { position: fixed; right: 18px; bottom: 18px; z-index: 50; border: 0; border-radius: 999px; padding: 10px 16px; font-weight: 600;
+  background: var(--surface-3); color: var(--text); box-shadow: var(--shadow); cursor: pointer; }
+.talk-pip[data-state=listening] { background: var(--accent); color: var(--accent-ink); }
+.talk-pip[data-state=hearing] { background: var(--danger); color: #fff; }
+.talk-pip[data-state=speaking] { background: var(--ok); color: var(--accent-ink); }

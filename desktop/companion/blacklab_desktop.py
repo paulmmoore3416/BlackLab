@@ -60,8 +60,10 @@ import vault_ai  # noqa: E402  (every Claude/Gemini conversation in the vault, g
 import phone_ops  # noqa: E402  (Obsidian edits the phone carries out: tasks, commands, flashcards)
 import advisor  # noqa: E402  (the reviewer model on call: plan / repeated error / done — unit tested)
 import router  # noqa: E402  (the fork layer: which tool, retry or stop, decided in code — unit tested)
+import personas  # noqa: E402  (the narrator and the buddy: which voice speaks a reply — unit tested)
+import ears as earslib  # noqa: E402  (offline speech-to-text for live voice conversations — unit tested)
 
-VERSION = "1.16.0"
+VERSION = "1.17.0"
 HOST, PORT = "127.0.0.1", int(os.environ.get("BLACKLAB_DESKTOP_PORT", "8770"))
 HOME = Path.home()
 WEB_DIR = Path(__file__).resolve().parent.parent / "web"
@@ -181,14 +183,42 @@ def adb_devices():
     return {"available": True, "devices": devs}
 
 
+_BLACKLAB_ON: dict[str, tuple[bool, float]] = {}
+
+
+def has_blacklab(serial: str) -> bool:
+    """Whether this adb device has the BlackLab app (release or debug). Other devices on USB — the Moto Tab
+    kiosk, a test handset — must never get the phone link, the vault mirror or the Mobile Device scan."""
+    hit = _BLACKLAB_ON.get(serial)
+    if hit and (hit[0] or time.time() - hit[1] < 600):
+        return hit[0]
+    adb = adb_path()
+    try:
+        out = subprocess.run([adb, "-s", serial, "shell", "pm", "list", "packages", "com.blacklab.app"],
+                             capture_output=True, text=True, timeout=8).stdout if adb else ""
+    except Exception:  # noqa: BLE001
+        return False
+    ok = any(line.strip() in ("package:com.blacklab.app", "package:com.blacklab.app.debug") for line in out.splitlines())
+    _BLACKLAB_ON[serial] = (ok, time.time())
+    return ok
+
+
+def phone_devices() -> list[dict]:
+    """Connected (non-emulator) adb devices that run BlackLab, phone first."""
+    return [d for d in adb_devices()["devices"] if d["state"] == "device" and not d["emulator"] and has_blacklab(d["serial"])]
+
+
 def adb_forward(port: int = 8765):
     adb = adb_path()
     if not adb:
         return False, "adb not found — install Android platform-tools"
-    devs = [d for d in adb_devices()["devices"] if d["state"] == "device" and not d["emulator"]]
+    devs = phone_devices()
     if not devs:
-        unauth = [d for d in adb_devices()["devices"] if d["state"] == "unauthorized"]
+        all_devs = adb_devices()["devices"]
+        unauth = [d for d in all_devs if d["state"] == "unauthorized"]
+        others = [d for d in all_devs if d["state"] == "device" and not d["emulator"]]
         return False, ("Unlock the phone and tap Allow on the USB debugging prompt" if unauth
+                       else "No phone with BlackLab on USB (" + ", ".join(d["model"] or d["serial"] for d in others) + " is connected)" if others
                        else "No phone on USB — plug it in with USB debugging on")
     serial = devs[0]["serial"]
     r = subprocess.run([adb, "-s", serial, "forward", f"tcp:{port}", f"tcp:{port}"], capture_output=True, text=True, timeout=8)
@@ -1910,20 +1940,20 @@ def phone_ask(body):
 
 
 
-def tts(text: str) -> bytes | None:
+def tts(text: str, voice_id: str | None = None, settings: dict | None = None) -> bytes | None:
     key = SECRETS.get("elevenlabs")
     if not key or not text.strip():
         return None
     cfg = CONFIG.get("voice", {})
-    voice = cfg.get("voice_id", "CwhRBWXzGAHq8TQ4Fs17")  # Roger — laid-back, casual, resonant
+    voice = voice_id or cfg.get("voice_id", "CwhRBWXzGAHq8TQ4Fs17")  # Roger — laid-back, casual, resonant
     model = cfg.get("model", "eleven_flash_v2_5")
+    vs = settings or {"stability": .4, "similarity_boost": .75, "style": .35, "use_speaker_boost": True}
     CACHE_DIR.mkdir(parents=True, exist_ok=True)
-    f = CACHE_DIR / (hashlib.sha1(f"{voice}|{model}|{text}".encode()).hexdigest() + ".mp3")
+    f = CACHE_DIR / (hashlib.sha1(f"{voice}|{model}|{json.dumps(vs, sort_keys=True)}|{text}".encode()).hexdigest() + ".mp3")
     if f.exists():
         return f.read_bytes()
     req = urllib.request.Request(f"https://api.elevenlabs.io/v1/text-to-speech/{voice}?output_format=mp3_44100_128",
-                                 data=json.dumps({"text": text[:600], "model_id": model,
-                                                  "voice_settings": {"stability": .4, "similarity_boost": .75, "style": .35, "use_speaker_boost": True}}).encode(),
+                                 data=json.dumps({"text": text[:600], "model_id": model, "voice_settings": vs}).encode(),
                                  headers={"xi-api-key": key, "Content-Type": "application/json", "Accept": "audio/mpeg"}, method="POST")
     try:
         with urllib.request.urlopen(req, timeout=20) as r:
@@ -1932,6 +1962,55 @@ def tts(text: str) -> bytes | None:
         return None
     f.write_bytes(data)
     return data
+
+
+def tts_piper(text: str) -> bytes | None:
+    """Offline voice: Piper on this computer (config.json "voice": {"piper": ..., "piper_model": ...})."""
+    cfg = CONFIG.get("voice", {})
+    exe = Path(os.path.expanduser(cfg.get("piper", "~/.local/bin/piper")))
+    model = Path(os.path.expanduser(cfg.get("piper_model", "~/.local/share/omnix/voices/en_US-lessac-medium.onnx")))
+    text = re.sub(r"\s+", " ", text or "").strip()[:1200]
+    if not text or not exe.exists() or not model.exists():
+        return None
+    import tempfile
+    fd, name = tempfile.mkstemp(prefix="blacklab-say-", suffix=".wav")
+    os.close(fd)
+    f = Path(name)
+    try:  # conversation replies are one-offs, so nothing is cached
+        subprocess.run([str(exe), "-m", str(model), "-f", str(f)], input=text, text=True, capture_output=True, timeout=60, check=True)
+        return f.read_bytes() if f.stat().st_size > 44 else None
+    except Exception:  # noqa: BLE001
+        return None
+    finally:
+        f.unlink(missing_ok=True)
+
+
+def piper_ready() -> bool:
+    cfg = CONFIG.get("voice", {})
+    return Path(os.path.expanduser(cfg.get("piper", "~/.local/bin/piper"))).exists() and \
+        Path(os.path.expanduser(cfg.get("piper_model", "~/.local/share/omnix/voices/en_US-lessac-medium.onnx"))).exists()
+
+
+EARS: earslib.Ears | None = None
+VOICE = earslib.VoiceFeed()
+
+
+def ears() -> earslib.Ears:
+    """The resident Whisper worker for voice conversations (config.json "voice": {"stt_model": ...})."""
+    global EARS
+    if EARS is None:
+        EARS = earslib.Ears(agents.WHISPER_PY, Path(__file__).with_name("stt_worker.py"),
+                            CONFIG.get("voice", {}).get("stt_model", "small.en"))  # fits beside the resident Ollama model on the 6 GB GPU
+    return EARS
+
+
+def stt(audio: bytes, ctype: str) -> dict:
+    suffix = {"audio/ogg": ".ogg", "audio/wav": ".wav", "audio/mp4": ".m4a", "audio/mpeg": ".mp3"}.get((ctype or "").split(";")[0].strip(), ".webm")
+    try:
+        hints = agents.whisper_hints().replace("Facilities meeting. ", "")
+    except Exception:  # noqa: BLE001 — hints are a nicety
+        hints = ""
+    return ears().transcribe(audio, suffix, hints)
 
 
 # ---------------------------------------------------------------- HTTP
@@ -1960,11 +2039,13 @@ class Handler(SimpleHTTPRequestHandler):
             self.send_header("Cache-Control", "no-cache")
         super().end_headers()
 
-    def reply(self, code, obj=None, raw: bytes | None = None, ctype="application/json"):
+    def reply(self, code, obj=None, raw: bytes | None = None, ctype="application/json", headers: dict | None = None):
         data = raw if raw is not None else json.dumps(obj).encode()
         self.send_response(code)
         self.cors()
         self.send_header("Content-Type", ctype)
+        for k, v in (headers or {}).items():
+            self.send_header(k, v)
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
         self.wfile.write(data)
@@ -2071,12 +2152,19 @@ class Handler(SimpleHTTPRequestHandler):
         if self.path.startswith("/local/"):
             if not self.guard():
                 return
+            if self.path.startswith("/local/voice/feed"):
+                q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+                try:
+                    since = int((q.get("since") or ["-1"])[0])
+                except ValueError:
+                    since = -1
+                return self.reply(200, VOICE.feed(since))
             if self.path == "/local/status":
                 models = ollama_models()
                 return self.reply(200, {"companion": True, "version": VERSION, "adb": adb_devices(), "ollama": models, "model": default_model(models),
                                         "phone_ai": {"paired_recently": time.time() - PHONE["last_seen"] < 600, "last_seen": PHONE["last_seen"], "phone": PHONE["model"]},
                                         "keep_warm": dict(KEEP_WARM), "tailnet": dict(TAILNET),
-                                        "eleven": bool(SECRETS.get("elevenlabs")), "devdocs": bool(SECRETS.get("developer_knowledge")), "out": str(DOWNLOADS_DIR),
+                                        "eleven": bool(SECRETS.get("elevenlabs")), "stt": ears().status(), "piper": piper_ready(), "personas": {k: bool(v.get("voice_id")) for k, v in (CONFIG.get("voice", {}).get("personas") or {}).items()}, "devdocs": bool(SECRETS.get("developer_knowledge")), "out": str(DOWNLOADS_DIR),
                                         "folders": {"ai": str(AI_DIR), "downloads": str(DOWNLOADS_DIR), "documents": str(DOCS_DIR),
                                                     "chat_history": str(CHAT_DIR) if CONFIG.get("chat_history", True) is not False else None},
                                         "task_logs": str(TASK_LOG_DIR) if CONFIG.get("task_logs", True) is not False else None,
@@ -2196,6 +2284,23 @@ class Handler(SimpleHTTPRequestHandler):
             return self.reply(404, {"error": "unknown"})
         if not self.guard():
             return
+        if self.path == "/local/stt":  # one spoken turn, raw audio from the browser's MediaRecorder
+            n = int(self.headers.get("Content-Length") or 0)
+            if n > earslib.MAX_BYTES:
+                return self.reply(413, {"error": "That recording is too long for one turn."})
+            try:
+                return self.reply(200, stt(self.rfile.read(n), self.headers.get("Content-Type", "")))
+            except Exception as e:  # noqa: BLE001
+                return self.reply(503, {"error": str(e)})
+        if self.path == "/local/voice/event":
+            try:
+                ev = json.loads(self.rfile.read(min(int(self.headers.get("Content-Length") or 0), 20_000)) or b"{}")
+            except ValueError:
+                ev = {}
+            return self.reply(200, VOICE.post(ev if isinstance(ev, dict) else {}))
+        if self.path == "/local/stt/warm":
+            st = ears().warm(wait=True)
+            return self.reply(200 if st["state"] == "ready" else 503, {**st, **({"error": st["error"]} if st["error"] else {})})
         try:
             body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
         except Exception:
@@ -2212,9 +2317,15 @@ class Handler(SimpleHTTPRequestHandler):
             if self.path == "/local/adb/forward":
                 ok, msg = adb_forward(int(body.get("port", 8765)))
                 return self.reply(200 if ok else 409, {"ok": ok, "message": msg, "error": None if ok else msg})
-            if self.path == "/local/tts":
-                data = tts(body.get("text", ""))
-                return self.reply(200, raw=data, ctype="audio/mpeg") if data else self.reply(204, raw=b"", ctype="audio/mpeg")
+            if self.path == "/local/tts":  # engine: "eleven" (falls back to Piper when it can't), or "piper" (offline)
+                text = body.get("text", "")
+                # the narrator or the buddy (personas.py): picked from the question and the reply, or pinned by this device
+                who, vid, vs = personas.resolve(CONFIG, str(body.get("prompt") or ""), text, str(body.get("persona") or "auto"))
+                data = None if body.get("engine") == "piper" else tts(text, vid, vs if vid else None)
+                if data:
+                    return self.reply(200, raw=data, ctype="audio/mpeg", headers={"X-BlackLab-Voice": who if vid else "default"})
+                data = tts_piper(text) if body.get("engine") in ("piper", "eleven", None) else None
+                return self.reply(200, raw=data, ctype="audio/wav") if data else self.reply(204, raw=b"", ctype="audio/mpeg")
             if self.path == "/local/pull":
                 with task_log(f"pull {body.get('kind', '')} from the phone", "BlackLab Desktop (this computer)") as log:
                     msg = pull(body.get("kind", ""), body.get("phone"))
@@ -2359,7 +2470,7 @@ def _vault_op(op: str, body: dict, who: str) -> dict:
         import library
         return dict(library.status(), ok=True)
     elif op == "phone_mirror":
-        devs = [d for d in adb_devices()["devices"] if d["state"] == "device" and not d["emulator"]]
+        devs = phone_devices()
         if not devs:
             return {"ok": False, "error": "The phone isn't linked (plug it in or turn on Wireless debugging)."}
         threading.Thread(target=phone_vault_pass, args=(devs[0]["serial"], True), daemon=True).start()
@@ -2664,7 +2775,7 @@ def atlas_pass(force=False):
                     a.write()  # cards show their people & topics
         # the linked phone (◆ Mobile Device): at most every mobile_every_s (6 h), only while it's plugged in / paired
         if CONFIG.get("mobile", True) is not False and time.time() - ATLAS_RUN.get("mobile_at", 0) > int(CONFIG.get("mobile_every_s", 21600)):
-            devs = [d for d in adb_devices()["devices"] if d["state"] == "device" and not d["emulator"]]
+            devs = phone_devices()
             if devs:
                 import vault_mobile
                 m = vault_mobile.Mobile(VAULT, adb_path(), devs[0]["serial"], CONFIG)
@@ -2849,7 +2960,7 @@ def keep_usb_link():
     the phone's copy of the Obsidian vault current while it's linked."""
     while True:
         try:
-            phones = [d for d in adb_devices()["devices"] if d["state"] == "device" and not d["emulator"]]
+            phones = phone_devices()  # only devices running BlackLab — never the Moto Tab kiosk
             if phones:
                 adb_forward(8765)  # desktop → phone link, and adb reverse so the phone can reach this companion's AI
                 threading.Thread(target=phone_vault_pass, args=(phones[0]["serial"],), daemon=True).start()
@@ -2871,12 +2982,35 @@ def migrate_old_folders():
         print(f"moved {_home_rel(old)} → {_home_rel(new)}", flush=True)
 
 
+_STATIONS: dict[str, tuple[bool, float]] = {}
+
+
+def tailnet_station(ip: str) -> bool:
+    """Is this tailnet peer a Talk station (config.json "tailnet_stations", default the Moto Tab "moto-tab")?
+    Asked of Tailscale itself (`tailscale whois`), so it is the node's authenticated identity, not a claim."""
+    if not guards.tailnet_peer(ip):
+        return False
+    hit = _STATIONS.get(ip)
+    if hit and time.time() - hit[1] < 300:
+        return hit[0]
+    try:
+        out = subprocess.run(["tailscale", "whois", "--json", ip], capture_output=True, text=True, timeout=5).stdout
+    except Exception:  # noqa: BLE001
+        out = ""
+    ok = guards.station_name(out, CONFIG.get("tailnet_stations", ["moto-tab"])) is not None
+    _STATIONS[ip] = (ok, time.time())
+    return ok
+
+
 class TailnetHandler(Handler):
     """The Tailscale listener: only tailnet peers, only the phone API (/phone/*, which also needs the shared key).
-    Everything else — the desktop UI, /local/*, /api/* — answers 404 here. This is never put on Tailscale Funnel."""
+    A Talk station (the Moto Tab, verified with `tailscale whois`) also gets the page and the voice/assistant calls
+    in guards.STATION_LOCAL. Everything else — the terminal, files, vault, /api/* — answers 404 here.
+    This is never put on Tailscale Funnel."""
 
     def _tailnet_ok(self) -> bool:
-        if guards.tailnet_request_ok(self.client_address[0], self.path):
+        ip = self.client_address[0]
+        if guards.tailnet_request_ok(ip, self.path) or guards.tailnet_request_ok(ip, self.path, station=tailnet_station(ip)):
             return True
         self.send_response(404)
         self.send_header("Content-Length", "0")
@@ -2917,7 +3051,7 @@ def tailnet_keeper():
                 TAILNET.update(note=f"couldn't listen on {ip}:{PORT}: {e}")
             else:
                 ALLOWED_HOSTS.add(f"{ip}:{PORT}")
-                TAILNET.update(url=f"http://{ip}:{PORT}", note="phone API only")
+                TAILNET.update(url=f"http://{ip}:{PORT}", note="phone API + Talk station (" + ", ".join(CONFIG.get("tailnet_stations", ["moto-tab"])) + ")")
                 print(f"tailnet: phone API on http://{ip}:{PORT}", flush=True)
                 srv.serve_forever()
         else:
@@ -2969,6 +3103,8 @@ def main():
     advisor.LOG.attach(CACHE_DIR / "agentops-advisor.json")
     agents.setup(sys.modules[__name__])
     reverse.setup(sys.modules[__name__])
+    if CONFIG.get("voice", {}).get("preload", True) is not False:
+        ears().warm()  # Whisper ready before the first spoken turn (~300 MB of GPU beside Ollama; "voice": {"preload": false} to skip)
     global OPEN_FOLDER_RE
     OPEN_FOLDER_RE = build_open_folder_re()  # agents.setup adds Equipment, Business Intelligence, Crypto Desk
     srv = ThreadingHTTPServer((HOST, PORT), Handler)

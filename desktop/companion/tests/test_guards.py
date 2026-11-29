@@ -49,6 +49,25 @@ class Tailnet(unittest.TestCase):
             self.assertFalse(ok(p), p)
         self.assertFalse(guards.tailnet_request_ok("192.168.1.20", "/phone/status"))
 
+    def test_talk_station_gets_the_page_and_voice_only(self):
+        ok = lambda path: guards.tailnet_request_ok("100.90.1.9", path, station=True)  # noqa: E731
+        for p in ("/", "/index.html", "/app.js", "/app.css", "/icon-192.png", "/manifest.webmanifest", "/vendor/xterm/xterm.css",
+                  "/local/status", "/local/assistant", "/local/stt", "/local/tts", "/local/voice/feed?since=3", "/phone/status"):
+            self.assertTrue(ok(p), p)
+        for p in ("/local/term/open", "/local/vault/write", "/local/pull", "/local/open", "/local/jobs", "/api/notes",
+                  "/local/../local/term/open", "/../etc/passwd", "/vendor/../app.js", "//etc/passwd", "/local/statusx"):
+            self.assertFalse(ok(p), p)
+        self.assertFalse(guards.tailnet_request_ok("192.168.1.20", "/", station=True))
+        self.assertFalse(guards.tailnet_request_ok("100.90.1.9", "/"))  # not a station: phone API only
+
+    def test_station_name_from_whois(self):
+        j = '{"Node": {"Name": "moto-tab.example-tailnet.ts.net.", "ComputedName": "moto-tab"}}'
+        self.assertEqual(guards.station_name(j, ["moto-tab"]), "moto-tab")
+        self.assertIsNone(guards.station_name(j, ["other"]))
+        self.assertIsNone(guards.station_name('{"Node": {"Name": "moto-tab-evil.x.ts.net."}}', ["moto-tab"]))
+        self.assertIsNone(guards.station_name("not json", ["moto-tab"]))
+        self.assertIsNone(guards.station_name("", ["moto-tab"]))
+
     def test_tailscale_ipv4_from_cli_output(self):
         self.assertEqual(guards.tailscale_ipv4("100.101.102.103\n"), "100.101.102.103")
         self.assertIsNone(guards.tailscale_ipv4(""))
