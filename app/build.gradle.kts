@@ -162,7 +162,7 @@ dependencies {
 
     // Terminal (5.18): SSH over Tailscale — JSch, the maintained mwiede fork (pure Java, BSD-3; uses the app's Bouncy Castle
     // for Ed25519/X25519). The terminal itself is xterm.js 6.0.0 bundled in assets/terminal (MIT).
-    implementation("com.github.mwiede:jsch:2.28.8")
+    implementation("com.github.mwiede:jsch:2.28.9")
 
     // QR codes for Brainstorm Live Share links
     implementation("com.google.zxing:core:3.5.4")
