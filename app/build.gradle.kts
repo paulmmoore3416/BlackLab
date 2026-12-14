@@ -180,7 +180,7 @@ dependencies {
     implementation("com.google.android.gms:play-services-mlkit-subject-segmentation:16.0.0-beta1")
 
     // Assistant: on-device Gemini Nano (AICore), Google sign-in for Gmail/Drive, background sync
-    implementation("com.google.mlkit:genai-prompt:1.0.0-beta5")
+    implementation("com.google.mlkit:genai-prompt:1.0.0")
     implementation("com.google.android.gms:play-services-auth:22.0.0")
     implementation("androidx.work:work-runtime-ktx:2.12.0")
     // Android Auto: templated car screens (assistant, agenda, tasks, Santa Fe garage, knowledge talk) and
