@@ -195,7 +195,7 @@ dependencies {
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20260814")
     // An in-process SSH server for the Terminal tests (JVM only, never in the app)
-    testImplementation("org.apache.sshd:sshd-core:2.20.1")
+    testImplementation("org.apache.sshd:sshd-core:2.21.0")
     testImplementation("org.slf4j:slf4j-nop:2.0.20")
 
     // On-device tests (run on the emulator locally and in CI)
