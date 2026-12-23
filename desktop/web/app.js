@@ -1595,7 +1595,7 @@ Views.connect = () => {
       ${clientIdProblem(Cloud.savedClientId) ? `<div class="notice small" style="margin:10px 0;border-color:var(--danger)"><b style="color:var(--danger)">Saved client ID won't work.</b> ${esc(clientIdProblem(Cloud.savedClientId))}</div>` : ''}
       <details ${Cloud.clientId ? '' : 'open'}><summary class="small muted">OAuth client ID ${Cloud.clientId ? '(set)' : Cloud.savedClientId ? '(invalid — replace it)' : '(required once)'}</summary>
         <ol class="steps small"><li>Google Cloud Console › APIs &amp; Services › Credentials › <b>Create OAuth client ID › Web application</b> — in the same project as the phone's Android client.</li>
-        <li>Authorized JavaScript origins: <code>${esc(location.origin)}</code>${onPages ? '' : ' and <code>https://paulmmoore3416.github.io</code>'}</li>
+        <li>Authorized JavaScript origins: <code>${esc(location.origin)}</code></li>
         <li>Enable the <b>Google Drive API</b>; add yourself as a test user on the OAuth consent screen.</li>
         <li>If Google's pop-up says <b>Error 400: origin_mismatch</b> or <b>redirect_uri_mismatch</b>, the origin in step 2 is missing from the client. If it says <b>access_denied</b> / “has not completed the Google verification process”, add your account under Test users.</li>
         <li>The client ID is saved in this browser only; another browser or address (for example the companion at <code>127.0.0.1:8770</code>) needs it saved again, and its origin authorized.</li></ol>

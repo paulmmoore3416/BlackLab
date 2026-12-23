@@ -15,7 +15,8 @@ class HttpGuards(unittest.TestCase):
     def test_ui_requests(self):
         ok = guards.ui_request_ok
         self.assertTrue(ok("127.0.0.1:8770", None, "1", HOSTS, ORIGINS))
-        self.assertTrue(ok("localhost:8770", "https://paulmmoore3416.github.io", "1", HOSTS, ORIGINS))
+        self.assertTrue(ok("localhost:8770", "http://localhost:8770", "1", HOSTS, ORIGINS))
+        self.assertFalse(ok("127.0.0.1:8770", "https://paulmmoore3416.github.io", "1", HOSTS, ORIGINS), "no hosted copy")
         self.assertFalse(ok("evil.example:8770", None, "1", HOSTS, ORIGINS), "DNS rebinding")
         self.assertFalse(ok("127.0.0.1:8770", "https://evil.example", "1", HOSTS, ORIGINS), "foreign origin")
         self.assertFalse(ok("127.0.0.1:8770", None, None, HOSTS, ORIGINS), "no pairing header")

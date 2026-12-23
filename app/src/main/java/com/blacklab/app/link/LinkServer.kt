@@ -404,7 +404,6 @@ class LinkServer(private val app: AppContainer, private val port: Int, private v
 
 /** Who may call the link, and what stays USB-only. Pure so it is unit-tested. */
 object LinkAccess {
-    private val pages = setOf("https://paulmmoore3416.github.io")
     private val loopback = Regex("^http://(127\\.0\\.0\\.1|localhost)(:\\d{1,5})?$")
 
     private val tailnetV6 = byteArrayOf(0xfd.toByte(), 0x7a, 0x11, 0x5c, 0xa1.toByte(), 0xe0.toByte()) // fd7a:115c:a1e0::/48
@@ -431,7 +430,8 @@ object LinkAccess {
     }
 
     /** BlackLab Desktop: the GitHub Pages site or the local companion page. */
-    fun originAllowed(origin: String): Boolean = origin in pages || loopback.matches(origin)
+    /** BlackLab Desktop is served only by the companion on this computer (loopback); no hosted copy is trusted. */
+    fun originAllowed(origin: String): Boolean = loopback.matches(origin)
 
     /**
      * Over Wi-Fi the link is plain HTTP, so anyone on the network who captures the pairing code could replay it.
