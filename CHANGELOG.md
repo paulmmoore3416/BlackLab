@@ -11,6 +11,9 @@ Talk to the desktop AI out loud, hands-free, and have it talk back. The Moto Tab
 - **Offline voice for replies.** Spoken replies use ElevenLabs and fall back to Piper on this computer when ElevenLabs is out of credits or offline. Settings › This desktop › Desktop voice also offers Piper only (private) or the browser voice.
 - **Talk station (#/talk).** A big button and the live conversation, made for the Moto Tab: the tablet opens straight to it, uses its own microphone and speaker, and mirrors a conversation running on the desktop (and the other way round). A small floating bubble shows the state on any other page.
 
+- **BlackLab for Omarchy (`desktop/omarchy`).** A native Omarchy app (Qt Quick) for BlackLab Desktop: it starts and watches the companion, shows the phone and the desktop AI in a status bar, links the phone with Ctrl+L, and shows the whole BlackLab Desktop UI in the Omarchy theme, which it follows live (palette, light or dark, corners) and in the Omarchy language. `desktop/omarchy/install.sh` builds it, puts it in the app launcher and installs the companion service.
+- **`ollama_host` in config.json.** The companion, every one of its modules and `./daddyshome` now agree on one Ollama address: `OLLAMA_HOST`, else `"ollama_host"`, else 127.0.0.1:11434. Before, the monitor, the Home Lab page and entity extraction always used 11434. The Omarchy installer picks 11435 when something other than Ollama holds 11434.
+
 ### Fixed
 - **With the Moto Tab plugged in, the phone link went to the tablet.** The desktop linked port 8765, the "copy the vault to the phone" action and the 6-hour Mobile Device scan to whichever USB device was listed first. They now only use a device that has BlackLab installed.
 

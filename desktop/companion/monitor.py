@@ -26,6 +26,13 @@ STATUS_WORDS = (r"^(?:(?:give me |run |do )?(?:a )?(?:full |quick )?(?:system|he
                 r"|what(?:'s| is) wrong(?: at home| with the computer)?)\??$")
 
 
+
+def vault_web_ollama() -> str:
+    """OLLAMA_HOST, as the companion reads it (kept here so monitor stays importable on its own)."""
+    import os
+    h = os.environ.get("OLLAMA_HOST", "127.0.0.1:11434").rstrip("/")
+    return h if h.startswith("http") else "http://" + h.replace("0.0.0.0", "127.0.0.1")
+
 def _get(url: str, timeout=3):
     try:
         with urllib.request.urlopen(url, timeout=timeout) as r:
@@ -34,10 +41,11 @@ def _get(url: str, timeout=3):
         return None
 
 
-def snapshot(system: dict, health: dict, *, ollama_url="http://127.0.0.1:11434", chat_model="", recall: dict | None = None,
+def snapshot(system: dict, health: dict, *, ollama_url="", chat_model="", recall: dict | None = None,
              vault: dict | None = None, phone_last_seen: float = 0, library: dict | None = None, syncthing: dict | None = None,
              now: float | None = None, get=_get) -> dict:
     now = now or time.time()
+    ollama_url = ollama_url or vault_web_ollama()
     ps = get(ollama_url + "/api/ps")
     loaded = [m.get("name") for m in (ps or {}).get("models") or []]
     return {"at": now, "system": system, "health": health or {}, "ollama": ps is not None, "loaded": loaded, "chat_model": chat_model,

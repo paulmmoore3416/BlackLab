@@ -20,6 +20,7 @@ from __future__ import annotations
 import fcntl
 import hashlib
 import json
+import os
 import re
 import time
 import urllib.request
@@ -207,7 +208,7 @@ class Entities:
     def run(self, llm: bool = True, budget: int | None = None, model: str | None = None, host: str | None = None, mining=lambda: False,
             progress=None, lock=None) -> dict:
         model = model or self.config.get("entities_model") or self.config.get("model", "qwen3:8b")
-        host = host or self.config.get("ollama_host", "127.0.0.1:11434")
+        host = host or self.config.get("ollama_host") or os.environ.get("OLLAMA_HOST", "127.0.0.1:11434")
         budget = int(self.config.get("entities_llm_per_pass", 60)) if budget is None else budget
         projects = sorted({Path(p).name for p in self.atlas.state.get("projects", {})} | {p.stem for p in self.v.root.glob("02 Projects/*.md")})
         assets = [p.stem for p in self.v.root.glob("10 Facility/Assets/*.md")]

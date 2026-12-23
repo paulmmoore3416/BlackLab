@@ -26,7 +26,8 @@ CFG="$CFG_DIR/config.json"
 SECRETS="$CFG_DIR/secrets.json"
 PORT="${BLACKLAB_DESKTOP_PORT:-8770}"
 PHONE_PORT=8765
-OLLAMA_URL="http://127.0.0.1:11434"
+# OLLAMA_HOST ("host:port" or a URL), else config.json "ollama_host", moves it — e.g. when another service holds 11434.
+OLLAMA_URL="${OLLAMA_HOST:-$(python3 -c "import json,os;print(json.load(open(os.path.expanduser('~/.config/blacklab-desktop/config.json'))).get('ollama_host',''))" 2>/dev/null)}"; OLLAMA_URL="${OLLAMA_URL:-127.0.0.1:11434}"; export OLLAMA_HOST="${OLLAMA_URL#http://}"; case "$OLLAMA_URL" in http*) ;; *) OLLAMA_URL="http://${OLLAMA_URL/0.0.0.0/127.0.0.1}";; esac; OLLAMA_URL="${OLLAMA_URL%/}"
 COMP="http://127.0.0.1:${PORT}"
 PKG="com.blacklab.app"
 
