@@ -204,25 +204,33 @@ fun HomeScreen() {
     LazyColumn(Modifier.fillMaxSize().statusBarsPadding(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp)) {
         item {
             Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = shell.openDrawer) { Icon(Icons.Rounded.Menu, "Menu") }
+                HeaderButton(Icons.Rounded.Menu, "Menu", shell.openDrawer)
                 Spacer(Modifier.weight(1f))
                 ProfileBadge(profile, app.settings.profileName(profile)) { shell.switchProfile(profile.other) }
-                IconButton(onClick = { shell.go("settings") }) { Icon(Icons.Rounded.Settings, "Settings") }
+                Spacer(Modifier.width(8.dp))
+                HeaderButton(Icons.Rounded.Settings, "Settings") { shell.go("settings") }
             }
+            Text(Time.longDate(today).uppercase() + (s.jobTitle.takeIf { it.isNotBlank() && profile.name == "PROFESSIONAL" }?.let { " · ${it.uppercase()}" } ?: ""),
+                style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary,
+                letterSpacing = androidx.compose.ui.unit.TextUnit(1f, androidx.compose.ui.unit.TextUnitType.Sp), modifier = Modifier.padding(top = 18.dp))
             Text("$greeting${s.userName.takeIf { it.isNotBlank() }?.let { ", ${it.substringBefore(' ')}" } ?: ""}",
-                style = MaterialTheme.typography.headlineMedium, modifier = Modifier.padding(top = 4.dp))
-            Text(Time.longDate(today) + (s.jobTitle.takeIf { it.isNotBlank() && profile.name == "PROFESSIONAL" }?.let { " · $it" } ?: ""),
-                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                style = MaterialTheme.typography.headlineMedium, modifier = Modifier.padding(top = 2.dp))
+            // At a glance: what's due, what's on the calendar, what's late — each opens its screen
+            Row(Modifier.fillMaxWidth().padding(top = 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                com.blacklab.app.ui.components.GlanceChip(if (tasksLoading) "–" else "${focus.size}", "Due today", Icons.Rounded.TaskAlt, MaterialTheme.colorScheme.primary, Modifier.weight(1f)) { shell.go("tasks") }
+                com.blacklab.app.ui.components.GlanceChip("${upcoming.size}", if (upcoming.size == 1) "Event left" else "Events left", Icons.Rounded.EventAvailable, MaterialTheme.colorScheme.tertiary, Modifier.weight(1f)) { shell.go("schedule") }
+                if (overdue > 0) com.blacklab.app.ui.components.GlanceChip("$overdue", "Overdue", Icons.Rounded.ErrorOutline, LocalBlColors.current.danger, Modifier.weight(1f)) { shell.go("tasks") }
+                else com.blacklab.app.ui.components.GlanceChip("$doneToday", "Done today", Icons.Rounded.DoneAll, LocalBlColors.current.success, Modifier.weight(1f)) { shell.go("tasks") }
+            }
         }
         // Cards in the order chosen in Settings › Home dashboard; hidden ones are skipped
         s.homeCards.forEach { card -> when (card) {
             "ask" -> {
                 item {
                     // Ask bar: tap to type, mic to talk, sparkle for a spoken briefing
-                    Surface(
+                    com.blacklab.app.ui.components.GlassSurface(
                         onClick = { shell.go("assistant") },
-                        shape = RoundedCornerShape(28.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        shape = RoundedCornerShape(50),
                         modifier = Modifier.fillMaxWidth().padding(top = 14.dp),
                     ) {
                         Row(Modifier.padding(start = 18.dp, end = 6.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -250,8 +258,8 @@ fun HomeScreen() {
                             Triple("Talk", Icons.Rounded.Forum, "knowledge"),
                             Triple("Documents", Icons.Rounded.Description, "documents"),
                         ).forEach { (label, icon, route) ->
-                            Surface(onClick = { shell.go(route) }, shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.weight(1f)) {
-                                Row(Modifier.padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
+                            com.blacklab.app.ui.components.GlassSurface(onClick = { shell.go(route) }, shape = RoundedCornerShape(com.blacklab.app.ui.theme.LocalCorners.current.md.dp), modifier = Modifier.weight(1f)) {
+                                Row(Modifier.padding(horizontal = 12.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
                                     Icon(icon, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
                                     Text(label, Modifier.padding(start = 6.dp), style = MaterialTheme.typography.labelLarge)
                                 }
@@ -262,24 +270,18 @@ fun HomeScreen() {
             }
             "status" -> {
                 if (dict.active) item {
-                    Surface(onClick = { shell.go("dictation") }, shape = RoundedCornerShape(18.dp), color = Color(0xFF8B6CFF).copy(alpha = 0.18f), modifier = Modifier.fillMaxWidth().padding(top = 12.dp)) {
-                        Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Box(Modifier.size(10.dp).clip(CircleShape).background(Color(0xFF8B6CFF)))
-                            Spacer(Modifier.width(10.dp))
-                            Text(when (dict.status) { com.blacklab.app.dictation.DictState.Status.STANDBY -> "Dictation standby"; com.blacklab.app.dictation.DictState.Status.PAUSED -> "Dictation paused"; else -> "Dictating" }, Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
-                            Text(Time.duration(dict.elapsedMs), style = com.blacklab.app.ui.theme.MonoDigits, fontWeight = FontWeight.Bold)
-                        }
-                    }
+                    com.blacklab.app.ui.components.StatusBanner(
+                        when (dict.status) { com.blacklab.app.dictation.DictState.Status.STANDBY -> "Dictation standby"; com.blacklab.app.dictation.DictState.Status.PAUSED -> "Dictation paused"; else -> "Dictating" },
+                        Color(0xFF8B6CFF), Modifier.padding(top = 12.dp), detail = "Tap to open dictation", live = dict.status != com.blacklab.app.dictation.DictState.Status.PAUSED,
+                        trailing = { Text(Time.duration(dict.elapsedMs), style = com.blacklab.app.ui.theme.MonoDigits, fontWeight = FontWeight.SemiBold) },
+                    ) { shell.go("dictation") }
                 }
                 if (rec.status != RecState.Status.IDLE) item {
-                    Surface(onClick = { shell.go("recorder") }, shape = RoundedCornerShape(16.dp), color = Color(0xFFE53935).copy(alpha = 0.18f), modifier = Modifier.fillMaxWidth().padding(top = 12.dp)) {
-                        Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Box(Modifier.size(10.dp).clip(CircleShape).background(Color(0xFFE53935)))
-                            Spacer(Modifier.width(10.dp))
-                            Text(if (rec.status == RecState.Status.PAUSED) "Recording paused" else "Recording in progress", Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
-                            Text(Time.duration(rec.elapsedMs), fontWeight = FontWeight.Bold)
-                        }
-                    }
+                    com.blacklab.app.ui.components.StatusBanner(
+                        if (rec.status == RecState.Status.PAUSED) "Recording paused" else "Recording in progress", Color(0xFFE53935), Modifier.padding(top = 12.dp),
+                        detail = "Tap to open the recorder", live = rec.status != RecState.Status.PAUSED,
+                        trailing = { Text(Time.duration(rec.elapsedMs), style = com.blacklab.app.ui.theme.MonoDigits, fontWeight = FontWeight.SemiBold) },
+                    ) { shell.go("recorder") }
                 }
             }
             "weather" -> {
@@ -288,17 +290,12 @@ fun HomeScreen() {
                     item {
                         val alerts = remember(w) { com.blacklab.app.assistant.Weather.alerts(w) }
                         val c = if (alerts.isNotEmpty()) Color(0xFFFFB74D) else MaterialTheme.colorScheme.primary
-                        Surface(onClick = { shell.go(if (alerts.isNotEmpty()) "tasks" else "assistant/settings") }, shape = RoundedCornerShape(16.dp), color = c.copy(alpha = 0.14f), modifier = Modifier.fillMaxWidth().padding(top = 12.dp)) {
-                            Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Text("${w.now.tempF.toInt()}°", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-                                Spacer(Modifier.width(12.dp))
-                                Column(Modifier.weight(1f)) {
-                                    Text(w.now.condition + (w.now.place.takeIf { it.isNotBlank() }?.let { " · $it" } ?: ""), fontWeight = FontWeight.SemiBold, maxLines = 1)
-                                    Text(alerts.firstOrNull()?.let { "⚠ ${it.title}" } ?: "High ${w.highF.toInt()}° · low ${w.lowF.toInt()}°", style = MaterialTheme.typography.labelMedium,
-                                        color = if (alerts.isNotEmpty()) com.blacklab.app.ui.theme.LocalBlColors.current.warning else MaterialTheme.colorScheme.onSurfaceVariant)
-                                }
-                            }
-                        }
+                        com.blacklab.app.ui.components.StatusBanner(
+                            w.now.condition + (w.now.place.takeIf { it.isNotBlank() }?.let { " · $it" } ?: ""), c, Modifier.padding(top = 12.dp),
+                            detail = alerts.firstOrNull()?.let { "⚠ ${it.title}" } ?: "High ${w.highF.toInt()}° · low ${w.lowF.toInt()}°",
+                            detailColor = if (alerts.isNotEmpty()) com.blacklab.app.ui.theme.LocalBlColors.current.warning else null,
+                            leading = { Text("${w.now.tempF.toInt()}°", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Light) },
+                        ) { shell.go(if (alerts.isNotEmpty()) "tasks" else "assistant/settings") }
                     }
                 }
             }
@@ -308,27 +305,22 @@ fun HomeScreen() {
                     val over = com.blacklab.app.bh.Rounds.overdue(bh, bhNow).size
                     val next = com.blacklab.app.bh.Rounds.nextDue(bh, bhNow)
                     val c = if (over > 0) Color(0xFFEF5350) else Color(0xFF2BD9A8)
-                    Surface(onClick = { shell.go(if (bh.roundsOn) "bh/rounds" else "bh/shift") }, shape = RoundedCornerShape(16.dp), color = c.copy(alpha = 0.16f), modifier = Modifier.fillMaxWidth().padding(top = 12.dp)) {
-                        Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Box(Modifier.size(10.dp).clip(CircleShape).background(c))
-                            Spacer(Modifier.width(10.dp))
-                            Text(when {
-                                bh.roundsOn && over > 0 -> "Rounds: $over overdue"
-                                bh.roundsOn && next != null -> if (next <= bhNow) "Rounds due now" else "Next check in ${(next - bhNow) / 60_000 + 1} min"
-                                else -> "On shift" + (bh.activeShift?.let { " · ${it.type}" } ?: "")
-                            }, Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
-                            Text(if (bh.census.isNotEmpty()) "${bh.census.size} on census" else "Shift Hub", style = MaterialTheme.typography.labelLarge)
-                        }
-                    }
+                    com.blacklab.app.ui.components.StatusBanner(
+                        when {
+                            bh.roundsOn && over > 0 -> "Rounds: $over overdue"
+                            bh.roundsOn && next != null -> if (next <= bhNow) "Rounds due now" else "Next check in ${(next - bhNow) / 60_000 + 1} min"
+                            else -> "On shift" + (bh.activeShift?.let { " · ${it.type}" } ?: "")
+                        }, c, Modifier.padding(top = 12.dp), live = over > 0,
+                        trailing = { Text(if (bh.census.isNotEmpty()) "${bh.census.size} on census" else "Shift Hub", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant) },
+                    ) { shell.go(if (bh.roundsOn) "bh/rounds" else "bh/shift") }
                 }
             }
             "projects" -> {
                 // Projects: the Obsidian Project Board's active and blocked cards (hidden when there are none)
                 val live = projects.filter { it.status == "active" || it.status == "blocked" }
                 if (live.isNotEmpty()) item {
-                    Surface(onClick = { shell.go("settings") }, shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceContainer,
-                        modifier = Modifier.fillMaxWidth().padding(top = 12.dp)) {
-                        Column(Modifier.padding(14.dp)) {
+                    com.blacklab.app.ui.components.GlassSurface(onClick = { shell.go("settings") }, modifier = Modifier.fillMaxWidth().padding(top = 12.dp)) {
+                        Column(Modifier.padding(16.dp)) {
                             Text("Projects · ${live.count { it.status == "active" }} active" + live.count { it.status == "blocked" }.let { if (it > 0) " · $it blocked" else "" },
                                 fontWeight = FontWeight.SemiBold)
                             live.take(5).forEach { p ->
@@ -349,9 +341,8 @@ fun HomeScreen() {
                     val online = deskState.state == com.blacklab.app.assistant.DesktopAi.State.ONLINE
                     val st = com.blacklab.app.link.AgentOps.status(ops, online)
                     val dot = com.blacklab.app.ui.agentops.statusColor(st)
-                    Surface(onClick = { shell.go("agentops") }, shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceContainer,
-                        modifier = Modifier.fillMaxWidth().padding(top = 12.dp)) {
-                        Column(Modifier.padding(14.dp)) {
+                    com.blacklab.app.ui.components.GlassSurface(onClick = { shell.go("agentops") }, modifier = Modifier.fillMaxWidth().padding(top = 12.dp)) {
+                        Column(Modifier.padding(16.dp)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Box(Modifier.size(10.dp).clip(CircleShape).background(dot))
                                 Spacer(Modifier.width(10.dp))
@@ -376,33 +367,22 @@ fun HomeScreen() {
                 if (fac.isNotEmpty()) item {
                     val over = fac.count { it.status == com.blacklab.app.facility.Facility.Status.OVERDUE }
                     val c = if (over > 0) Color(0xFFEF5350) else Color(0xFFFFB74D)
-                    Surface(onClick = { shell.go("facility") }, shape = RoundedCornerShape(16.dp), color = c.copy(alpha = 0.16f), modifier = Modifier.fillMaxWidth().padding(top = 12.dp)) {
-                        Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Box(Modifier.size(10.dp).clip(CircleShape).background(c))
-                            Spacer(Modifier.width(10.dp))
-                            Column(Modifier.weight(1f)) {
-                                Text(if (over > 0) "Facility: $over overdue" + (if (fac.size > over) " · ${fac.size - over} due soon" else "") else "Facility: ${fac.size} due soon", fontWeight = FontWeight.SemiBold)
-                                Text(fac.first().let { "${it.pm.title} · ${it.asset.name} — ${it.describe()}" }, style = MaterialTheme.typography.bodySmall,
-                                    maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                            Text("Open", style = MaterialTheme.typography.labelLarge)
-                        }
-                    }
+                    com.blacklab.app.ui.components.StatusBanner(
+                        if (over > 0) "Facility: $over overdue" + (if (fac.size > over) " · ${fac.size - over} due soon" else "") else "Facility: ${fac.size} due soon", c, Modifier.padding(top = 12.dp),
+                        detail = fac.first().let { "${it.pm.title} · ${it.asset.name} — ${it.describe()}" }, live = over > 0,
+                        trailing = { Icon(Icons.Rounded.ChevronRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
+                    ) { shell.go("facility") }
                 }
             }
             "actions" -> {
                 item {
-                    Spacer(Modifier.height(16.dp))
-                    // 5 × 2 grid of quick actions
+                    SectionHeader("Quick actions")
+                    // 5 × 2 grid of glass tiles; hold one for its shortcuts
                     actions.chunked(5).forEach { row ->
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                             row.forEach { a ->
-                                Column(Modifier.weight(1f).clip(RoundedCornerShape(16.dp)).pressable(onClick = a.onClick, onLongClick = { if (a.more.isNotEmpty()) quickMenu = a else a.onClick() }).padding(vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                                    Box(Modifier.size(50.dp).clip(RoundedCornerShape(16.dp)).background(a.color.copy(alpha = 0.16f)), contentAlignment = Alignment.Center) {
-                                        Icon(a.icon, a.label, tint = a.color)
-                                    }
-                                    Text(a.label, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(top = 4.dp), maxLines = 1)
-                                }
+                                com.blacklab.app.ui.components.GlassIconTile(a.icon, a.label, a.color,
+                                    Modifier.weight(1f).clip(RoundedCornerShape(16.dp)).pressable(onClick = a.onClick, onLongClick = { if (a.more.isNotEmpty()) quickMenu = a else a.onClick() }).padding(vertical = 6.dp))
                             }
                         }
                     }
@@ -534,9 +514,9 @@ fun HomeScreen() {
                     item {
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             items(docs.sortedByDescending { it.updatedAt }.take(8), key = { it.id }) { d ->
-                                Surface(onClick = { shell.go("doc/${d.id}") }, shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.width(150.dp)) {
-                                    Column(Modifier.padding(12.dp)) {
-                                        Icon(Icons.Rounded.Description, null, tint = MaterialTheme.colorScheme.primary)
+                                com.blacklab.app.ui.components.GlassSurface(onClick = { shell.go("doc/${d.id}") }, modifier = Modifier.width(156.dp)) {
+                                    Column(Modifier.padding(14.dp)) {
+                                        com.blacklab.app.ui.components.IconBadge(Icons.Rounded.Description, MaterialTheme.colorScheme.primary, 32.dp)
                                         Text(d.title, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp))
                                         Text(Time.ago(d.updatedAt), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
@@ -574,4 +554,12 @@ fun HomeScreen() {
     }
     scan?.let { r -> ScanDoneDialog(r) { scan = null } }
     code?.let { c -> CodeResultDialog(c) { code = null } }
+}
+
+/** A round glass button for the Home header (menu, settings). */
+@Composable
+private fun HeaderButton(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, onClick: () -> Unit) {
+    com.blacklab.app.ui.components.GlassSurface(onClick = onClick, shape = CircleShape, modifier = Modifier.size(42.dp)) {
+        Box(contentAlignment = Alignment.Center) { Icon(icon, label, modifier = Modifier.size(20.dp)) }
+    }
 }

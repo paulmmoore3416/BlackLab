@@ -587,7 +587,7 @@ fun NotesDashboardCard(notes: List<NoteEntity>, s: Settings) {
     val shell = LocalShell.current
     val shown = dashboardNotes(notes, s)
     Column {
-        if (s.notesHomeBar) Surface(shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh, modifier = Modifier.fillMaxWidth()) {
+        if (s.notesHomeBar) com.blacklab.app.ui.components.GlassSurface(shape = RoundedCornerShape(50), modifier = Modifier.fillMaxWidth()) {
             Row(Modifier.padding(start = 18.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("Take a note…", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f).clickable { shell.go(newNoteRoute()) }.padding(vertical = 14.dp))
                 IconButton(onClick = { shell.go(newNoteRoute("checklist")) }) { Icon(Icons.Rounded.CheckBox, "New list") }
