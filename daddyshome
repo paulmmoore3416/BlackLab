@@ -160,7 +160,12 @@ printf "${B}Daddy's home.${N} ${D}Waking up the BlackLab desktop brain…${N}\n"
 
 # ---------------------------------------------------------------- 1. Ollama
 step "1 · Local AI (Ollama)"
-if ! command -v ollama >/dev/null 2>&1; then bad "Ollama isn't installed — https://ollama.com/download"; exit 1; fi
+HAVE_OLLAMA=1
+if ! command -v ollama >/dev/null 2>&1; then
+  HAVE_OLLAMA=0
+  warn "Ollama isn't installed — skipping the local model (the desktop AI uses its other backends). Get it at https://ollama.com/download"
+fi
+if [ "$HAVE_OLLAMA" = 1 ]; then
 if ollama_up; then ok "Ollama already running"
 else
   if systemctl list-unit-files ollama.service >/dev/null 2>&1 && systemctl cat ollama.service >/dev/null 2>&1; then
@@ -174,7 +179,10 @@ else
   if ollama_up; then ok "Ollama started"; else bad "Ollama didn't start — try: sudo systemctl start ollama"; exit 1; fi
 fi
 
+fi
+
 # ---------------------------------------------------------------- 2. the model
+if [ "$HAVE_OLLAMA" = 1 ]; then
 step "2 · Desktop assistant model"
 if [ -n "$WANT" ]; then json_set model "\"$WANT\""; ok "Default desktop model set to $WANT"; fi
 MODEL="$(model_selected)"
@@ -189,6 +197,7 @@ CTX="$(json_get "$CFG" num_ctx)"; CTX="${CTX:-8192}"   # must match the companio
 if curl -fsS -m 300 "$OLLAMA_URL/api/generate" -d "{\"model\":\"$MODEL\",\"prompt\":\"\",\"keep_alive\":-1,\"options\":{\"num_ctx\":$CTX}}" >/dev/null 2>&1; then
   ok "$MODEL loaded and pinned in memory ($(( $(date +%s) - t0 )) s)"
 else bad "Couldn't load $MODEL"; fi
+fi
 
 # ---------------------------------------------------------------- 3. companion
 step "3 · BlackLab Desktop companion"
@@ -250,7 +259,11 @@ PY
 fi
 
 status_board
-printf "\n${B}Ready.${N} Ask the phone anything — it uses ${B}%s${N} on this computer while linked, and Gemini Nano when it isn't.\n" "$MODEL"
+if [ "$HAVE_OLLAMA" = 1 ]; then
+  printf "\n${B}Ready.${N} Ask the phone anything — it uses ${B}%s${N} on this computer while linked, and Gemini Nano when it isn't.\n" "$MODEL"
+else
+  printf "\n${B}Ready.${N} Phone linked — it uses this computer's desktop AI while linked, and Gemini Nano when it isn't.\n"
+fi
 printf "${D}Desktop UI: %s  ·  ./daddyshome --status  ·  ./daddyshome --stop${N}\n" "$COMP/"
 [ "$OPEN" = 1 ] && exec "$HERE/desktop/blacklab-desktop.sh"
 exit 0
