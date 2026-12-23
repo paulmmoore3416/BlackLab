@@ -1,0 +1,222 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>BlackLab: a private workspace for Android with its own desktop AI</title>
+  <meta name="description" content="BlackLab is a private, all-in-one workspace for Android, paired with an AI that runs on your own computer. A personal project by Paul Moore.">
+  <meta name="theme-color" content="#0B0F0E">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self'; script-src 'self'; base-uri 'none'; form-action 'none'">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="BlackLab">
+  <meta property="og:description" content="A private, all-in-one workspace for Android, paired with an AI that runs on your own computer.">
+  <meta property="og:image" content="https://paulmmoore3416.github.io/BlackLab/brand/blacklab-logo.jpg">
+  <link rel="icon" href="icon-192.png" type="image/png">
+  <link rel="apple-touch-icon" href="icon-192.png">
+  <link rel="stylesheet" href="style.css">
+  <script src="retire-sw.js" defer></script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+
+  <header class="top">
+    <div class="wrap top-row">
+      <a class="brand" href="#top" aria-label="BlackLab home">
+        <img src="icon-192.png" alt="" width="32" height="32">
+        <span>BlackLab</span>
+      </a>
+      <nav aria-label="Sections">
+        <a href="#features">Features</a>
+        <a href="#architecture">Architecture</a>
+        <a href="#privacy">Privacy</a>
+        <a href="#engineering">Engineering</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main">
+    <section class="hero" id="top">
+      <div class="wrap hero-grid">
+        <div>
+          <p class="eyebrow">Personal project · Android + desktop</p>
+          <h1>One private workspace for work, study and life, with an AI that runs on your own computer.</h1>
+          <p class="lede">BlackLab brings a pro camera, recorder, dictation, Office documents, notes, tasks, a calendar and study tracking into one Android app. It keeps Personal and Professional work apart, saves everything as real files on the phone, and has no account, no backend and no analytics.</p>
+          <ul class="facts" aria-label="At a glance">
+            <li><strong>Offline first</strong><span>Commands run on the phone before any model is asked</span></li>
+            <li><strong>Real files</strong><span>Everything lives in a readable BlackLab folder</span></li>
+            <li><strong>Two accounts</strong><span>Personal and Professional, with separate data</span></li>
+          </ul>
+          <p class="note">BlackLab is a personal project. It isn't offered for download or installation. This page describes what it does and how it's built.</p>
+        </div>
+        <figure class="phone-stack" aria-label="BlackLab screens">
+          <img class="phone p1" src="screenshots/tasks.png" alt="To-Do with smart lists" width="540" height="1202">
+          <img class="phone p2" src="screenshots/home.png" alt="Home dashboard" width="540" height="1202">
+          <img class="phone p3" src="screenshots/schedule.png" alt="Week calendar" width="540" height="1202">
+        </figure>
+      </div>
+    </section>
+
+    <section id="features" class="band">
+      <div class="wrap">
+        <h2>What it does</h2>
+        <p class="section-lede">It started from the daily workflow of a facility operations leader who is also in college and certification programs, and replaces a handful of apps with one coherent workspace.</p>
+        <div class="cards">
+          <article class="card">
+            <h3>An assistant that works offline</h3>
+            <p>A command router on the phone handles tasks, calendar, notes, recording, scanning and every setting without a network. Free-form questions go to Gemini Nano on the device, or to Claude, Gemini or a local model on the computer.</p>
+          </article>
+          <article class="card">
+            <h3>Record a meeting and walk away</h3>
+            <p>The computer transcribes the recording offline with Whisper, writes the minutes, and sends the action items back to the phone as tasks. An overnight analyst writes a ranked morning brief.</p>
+          </article>
+          <article class="card">
+            <h3>Documents and Office</h3>
+            <p>A Word-class editor with templates and DOCX, PDF and Markdown export. PowerPoint and Excel shown as they look in Office, with live formulas and edits that keep formatting. PDF signing, form filling, merge and split.</p>
+          </article>
+          <article class="card">
+            <h3>Camera, scanning and OCR</h3>
+            <p>Pro controls, bracketing, panoramas, 10-bit HDR video and geotagged photos. A document scanner, QR and barcode scanner, and text recognition, all on the device.</p>
+          </article>
+          <article class="card">
+            <h3>Recorder and dictation</h3>
+            <p>Lossless or AAC recording with noise suppression, markers and live on-device transcription. Dictation answers voice commands like “pause recording” and “new paragraph”.</p>
+          </article>
+          <article class="card">
+            <h3>Notebooks and notes</h3>
+            <p>Free-form notebook pages with ink, tags, templates and encrypted sections. A notes board with checklists, voice notes and reminders by time or place.</p>
+          </article>
+          <article class="card">
+            <h3>Tasks, calendar and journal</h3>
+            <p>My Day, smart lists and natural-language quick add. Month, week and day views with recurring events and conflict detection. A journal with moods, prompts and streaks.</p>
+          </article>
+          <article class="card">
+            <h3>Education and certifications</h3>
+            <p>Courses, weighted grades, GPA with what-if planning, certification renewals, a CEU log, a focus timer and spaced-repetition flashcards.</p>
+          </article>
+          <article class="card">
+            <h3>Facility operations</h3>
+            <p>Assets with QR tags, preventive-maintenance and life-safety inspection schedules, pass/fail logging that creates work orders, and an equipment registry built from nameplate photos.</p>
+          </article>
+          <article class="card">
+            <h3>A second brain in Obsidian</h3>
+            <p>Work on the phone and the desktop becomes linked notes in an Obsidian vault that both the phone and the desktop AI read and grow, with a tamper-evident activity ledger.</p>
+          </article>
+          <article class="card">
+            <h3>Android Auto and widgets</h3>
+            <p>Hands-free questions, briefings, agenda and tasks in the car. Home-screen widgets for today, a pinned checklist and quick capture.</p>
+          </article>
+          <article class="card">
+            <h3>A native desktop app</h3>
+            <p>A C++ and Qt app for Omarchy Linux that follows the system theme and language, keeps the companion running and shows the phone and AI status at a glance.</p>
+          </article>
+        </div>
+
+        <div class="gallery" aria-label="More screens">
+          <img src="screenshots/editor.png" alt="Document editor" width="540" height="1202" loading="lazy">
+          <img src="screenshots/recorder.png" alt="Audio recorder" width="540" height="1202" loading="lazy">
+          <img src="screenshots/journal.png" alt="Journal" width="540" height="1202" loading="lazy">
+          <img src="screenshots/education.png" alt="Education overview" width="540" height="1202" loading="lazy">
+          <img src="screenshots/course.png" alt="Course details" width="540" height="1202" loading="lazy">
+        </div>
+      </div>
+    </section>
+
+    <section id="architecture">
+      <div class="wrap">
+        <h2>How it fits together</h2>
+        <p class="section-lede">The phone is the source of truth. The computer adds heavier AI, long-running jobs and a shared knowledge vault, and reaches the phone only over links you control.</p>
+
+        <div class="arch" role="img" aria-label="Diagram: the Android app links to the desktop companion over USB, Tailscale or a private Google Drive folder. The companion runs the desktop AI and keeps the Obsidian vault.">
+          <div class="node">
+            <p class="node-kicker">Phone</p>
+            <h3>BlackLab for Android</h3>
+            <ul>
+              <li>Kotlin, Jetpack Compose</li>
+              <li>On-device command router</li>
+              <li>Gemini Nano, ML Kit</li>
+              <li>Room database + real files</li>
+              <li>Encrypted keys and backups</li>
+            </ul>
+          </div>
+          <div class="link" aria-hidden="true">
+            <span class="link-label">USB</span>
+            <span class="link-label">Tailscale</span>
+            <span class="link-label">Drive app folder</span>
+            <span class="link-line"></span>
+            <span class="link-sub">paired key · origin and host checks</span>
+          </div>
+          <div class="node">
+            <p class="node-kicker">Computer</p>
+            <h3>Desktop companion</h3>
+            <ul>
+              <li>Python service + web UI</li>
+              <li>Native Qt app on Omarchy</li>
+              <li>Hand-off jobs and morning brief</li>
+              <li>Activity ledger</li>
+            </ul>
+          </div>
+          <div class="link link-v" aria-hidden="true"><span class="link-line"></span></div>
+          <div class="node node-wide">
+            <p class="node-kicker">Runs on the computer</p>
+            <div class="chips">
+              <span>Claude via subscription</span>
+              <span>Local models (Ollama)</span>
+              <span>Whisper transcription</span>
+              <span>Vision for nameplates</span>
+              <span>Obsidian vault</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="privacy" class="band">
+      <div class="wrap">
+        <h2>Private by design</h2>
+        <div class="two-col">
+          <ul class="checks">
+            <li><strong>No backend, no account, no analytics.</strong> Content stays on the phone unless you share or export it.</li>
+            <li><strong>Keys stay encrypted.</strong> API keys and saved signatures sit behind a hardware-backed Keystore key and are never backed up or synced.</li>
+            <li><strong>Encrypted backups.</strong> Daily AES-256-GCM backups, with an optional passphrase. Every restore is checked before anything is replaced, and can be undone.</li>
+          </ul>
+          <ul class="checks">
+            <li><strong>Links you control.</strong> USB is the default and the only way to change security settings. Tailscale traffic is admitted only from your own tailnet and is never exposed through Funnel.</li>
+            <li><strong>Sensitive work stays local.</strong> The behavioral-health workspace uses initials only, is encrypted, and erases census and round data automatically.</li>
+            <li><strong>Verified updates.</strong> An update installs only if its checksum matches and it's signed with the same key as the installed app.</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <section id="engineering">
+      <div class="wrap">
+        <h2>How it's built</h2>
+        <div class="stats">
+          <div><strong>33</strong><span>versions in six weeks</span></div>
+          <div><strong>3</strong><span>languages: Kotlin, Python, C++</span></div>
+          <div><strong>CI</strong><span>unit, on-device, contract and privacy tests on every change</span></div>
+        </div>
+        <h3 class="stack-title" id="stack-title">Technology</h3>
+        <table class="stack" aria-labelledby="stack-title">
+          <tbody>
+            <tr><th scope="row">Phone</th><td>Kotlin, Jetpack Compose, Material 3, Room, CameraX, Media3, ML Kit, Jetpack Glance</td></tr>
+            <tr><th scope="row">Documents</th><td>Custom DOCX reader and writer, native PDF renderer, PdfBox for forms and signing</td></tr>
+            <tr><th scope="row">Desktop</th><td>Python companion, static web UI, C++ and Qt Quick app with WebEngine</td></tr>
+            <tr><th scope="row">AI</th><td>On-device router, Gemini Nano, Claude, Gemini, local models, Whisper</td></tr>
+            <tr><th scope="row">Link</th><td>JSON API over USB, Wi-Fi and Tailscale with per-section change tracking; Google Drive app folder</td></tr>
+            <tr><th scope="row">Quality</th><td>JUnit, AndroidX Test, Room migration tests, phone⇄desktop contract tests, secret and privacy scans in GitHub Actions</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="wrap foot">
+      <img src="brand/blacklab-mark.png" alt="" width="68" height="49">
+      <p>© 2026 Paul Moore. All rights reserved. BlackLab is a personal project and isn't available for download.</p>
+    </div>
+  </footer>
+</body>
+</html>
