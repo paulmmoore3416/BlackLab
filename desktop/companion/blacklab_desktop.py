@@ -69,9 +69,6 @@ HOME = Path.home()
 WEB_DIR = Path(__file__).resolve().parent.parent / "web"
 CONFIG_DIR = HOME / ".config" / "blacklab-desktop"
 CACHE_DIR = HOME / ".cache" / "blacklab-desktop"
-OLLAMA = os.environ.get("OLLAMA_HOST", "127.0.0.1:11434").rstrip("/")
-if not OLLAMA.startswith("http"):  # Ollama's own convention allows "host:port"
-    OLLAMA = "http://" + OLLAMA.replace("0.0.0.0", "127.0.0.1")
 ALLOWED_ORIGINS = guards.allowed_origins(HOST, PORT)
 ALLOWED_HOSTS = guards.allowed_hosts(HOST, PORT)
 PREFERRED_MODELS = ["qwen3:8b", "granite4:tiny-h", "paul-assistant:latest", "qwen2.5:14b"]
@@ -86,6 +83,14 @@ def load_json(path: Path, default):
 
 SECRETS = load_json(CONFIG_DIR / "secrets.json", {})
 CONFIG = load_json(CONFIG_DIR / "config.json", {})
+# Where Ollama is: OLLAMA_HOST, else config.json "ollama_host", else the default port. Exported so every module
+# (monitor, Home Lab, entities) and anything started from here agrees — a machine whose 11434 belongs to something
+# else (a honeypot's fake Ollama, say) moves them all with one setting.
+if not os.environ.get("OLLAMA_HOST") and CONFIG.get("ollama_host"):
+    os.environ["OLLAMA_HOST"] = str(CONFIG["ollama_host"])
+OLLAMA = os.environ.get("OLLAMA_HOST", "127.0.0.1:11434").rstrip("/")
+if not OLLAMA.startswith("http"):  # Ollama's own convention allows "host:port"
+    OLLAMA = "http://" + OLLAMA.replace("0.0.0.0", "127.0.0.1")
 
 
 def _cfg_dir(key: str, default) -> Path:

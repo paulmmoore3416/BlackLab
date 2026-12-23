@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=BlackLab
+Comment=Your BlackLab phone, assistant and desktop AI
+Comment[da]=Din BlackLab-telefon, assistent og computer-AI
+Exec=blacklab
+Icon=blacklab
+Terminal=false
+Categories=Office;Utility;
+Keywords=assistant;phone;android;ollama;obsidian;
+StartupWMClass=blacklab

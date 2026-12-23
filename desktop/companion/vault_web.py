@@ -51,6 +51,13 @@ PHONE_CONTEXT = Path.home() / ".cache/blacklab-desktop/phone-context.json"
 KIWIX = "http://127.0.0.1:8780"
 
 
+
+def ollama_base() -> str:
+    """Ollama's address: OLLAMA_HOST ("host:port" or a URL), the same rule the companion uses, else the default port.
+    A machine whose 11434 is taken by something else points every module elsewhere with one variable."""
+    h = os.environ.get("OLLAMA_HOST", "127.0.0.1:11434").rstrip("/")
+    return h if h.startswith("http") else "http://" + h.replace("0.0.0.0", "127.0.0.1")
+
 def rel(page: str) -> str:
     return f"{DASH_DIR}/{PAGES[page][0]}.md"
 
@@ -556,7 +563,7 @@ def _get_json(url: str, timeout=2):
         return None
 
 
-def collect_system(profile: dict | None = None, run=_run, port=_port, get_json=_get_json, ollama="http://127.0.0.1:11434") -> dict:
+def collect_system(profile: dict | None = None, run=_run, port=_port, get_json=_get_json, ollama="") -> dict:
     """A snapshot of this computer for the Home Lab page. Every probe is cheap and local; a failed probe is just missing."""
     profile = profile or load_json(Path.home() / ".config/blacklab-desktop/autopilot.json", {})
     user_units = list(dict.fromkeys(list(profile.get("keep_user_units") or ["blacklab-desktop.service"]) + ["familycraft.service"]))
@@ -607,6 +614,7 @@ def collect_system(profile: dict | None = None, run=_run, port=_port, get_json=_
         except Exception:
             continue
         gpus.append({"name": f"AMD Radeon {total / 2**30:.0f} GB", "used": used, "total": total, "busy": busy, "temp": None})
+    ollama = ollama or ollama_base()
     tags = (get_json(ollama + "/api/tags") or {}).get("models") or []
     ps = {m.get("name"): m for m in (get_json(ollama + "/api/ps") or {}).get("models") or []}
     models = [{"name": m.get("name"), "size": m.get("size", 0), "loaded": m.get("name") in ps,
