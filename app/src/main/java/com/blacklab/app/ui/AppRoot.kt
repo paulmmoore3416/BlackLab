@@ -32,7 +32,6 @@ import androidx.compose.material.icons.rounded.*
 import androidx.compose.material.icons.outlined.BusinessCenter
 import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.Description
-import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Home
@@ -45,8 +44,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.ModalNavigationDrawer
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationDrawerItem
 import androidx.compose.material3.NavigationDrawerItemDefaults
 import androidx.compose.material3.Scaffold
@@ -194,19 +191,9 @@ private fun AppShell(activity: MainActivity) {
     val route = backStack?.destination?.route?.substringBefore('?')?.substringBefore('/') ?: "home"
     val layout = settings.nav
     val showBottom = layout.isTab(route)
-    // The bottom bar slides away while you scroll down a list and comes back when you scroll up
-    var barShown by remember { androidx.compose.runtime.mutableStateOf(true) }
-    LaunchedEffect(route) { barShown = true; com.blacklab.app.core.FrameStats.route = route }
+    // The floating tab bar stays put while you scroll, so lists never jump as it comes and goes
+    LaunchedEffect(route) { com.blacklab.app.core.FrameStats.route = route }
     val navHaptics = com.blacklab.app.ui.components.rememberHaptics()
-    val barScroll = remember {
-        object : androidx.compose.ui.input.nestedscroll.NestedScrollConnection {
-            override fun onPreScroll(available: androidx.compose.ui.geometry.Offset, source: androidx.compose.ui.input.nestedscroll.NestedScrollSource): androidx.compose.ui.geometry.Offset {
-                if (available.y < -12f && barShown) barShown = false
-                else if (available.y > 12f && !barShown) barShown = true
-                return androidx.compose.ui.geometry.Offset.Zero
-            }
-        }
-    }
 
     // Deep links from notifications
     val pending by MainActivity.pendingRoute.collectAsStateWithLifecycle()
@@ -233,11 +220,13 @@ private fun AppShell(activity: MainActivity) {
             drawerState = drawer,
             gesturesEnabled = drawer.isOpen || route == "home",
             drawerContent = {
-                ModalDrawerSheet(drawerContainerColor = com.blacklab.app.ui.theme.LocalGlass.current.let { g -> if (g.enabled) g.barFill(MaterialTheme.colorScheme.surface, 0.94f) else MaterialTheme.colorScheme.surfaceContainerLow }) {
+                // Nearly opaque so menu text never competes with the screen behind it
+                ModalDrawerSheet(drawerContainerColor = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = if (com.blacklab.app.ui.theme.LocalGlass.current.enabled) 0.985f else 1f)) {
 
                     Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 12.dp)) {
                         Row(Modifier.padding(start = 8.dp, top = 20.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Image(painterResource(R.drawable.brand_tile), null, Modifier.size(52.dp))
+                            Image(painterResource(R.drawable.brand_tile), null, Modifier.size(52.dp).clip(RoundedCornerShape(14.dp)))
+                            Spacer(Modifier.width(12.dp))
                             Column {
                                 Text("BlackLab", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
                                 Text(listOf(settings.userName, settings.jobTitle).filter { it.isNotBlank() }.joinToString(" · ").ifBlank { "Personal & professional workspace" },
@@ -268,18 +257,32 @@ private fun AppShell(activity: MainActivity) {
                         Spacer(Modifier.height(12.dp))
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                         Spacer(Modifier.height(8.dp))
-                        // Only what isn't already a bottom tab — nothing is listed twice (Settings › Sections)
-                        layout.menu.forEach { r ->
-                            NavigationDrawerItem(
-                                label = { Text(layout.label(r)) },
-                                icon = { Icon(navIcon(r), null) },
-                                selected = route == r,
-                                onClick = {
-                                    scope.launch { drawer.close() }
-                                    nav.navigate(r) { popUpTo("home"); launchSingleTop = true }
-                                },
-                                colors = NavigationDrawerItemDefaults.colors(unselectedContainerColor = Color.Transparent),
-                            )
+                        // Only what isn't already a bottom tab — nothing is listed twice (Settings › Sections).
+                        // Grouped (Everyday, Work, Files, Growth, Media) in your order, so a long menu scans at a glance.
+                        val groups = layout.menu.groupBy { com.blacklab.app.core.NavLayout.section(it)?.group ?: "More" }
+                        groups.entries.forEachIndexed { gi, (group, routes) ->
+                            Text(group.uppercase(), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold,
+                                letterSpacing = androidx.compose.ui.unit.TextUnit(1.2f, androidx.compose.ui.unit.TextUnitType.Sp),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 16.dp, top = if (gi == 0) 4.dp else 14.dp, bottom = 4.dp))
+                            routes.forEach { r ->
+                                NavigationDrawerItem(
+                                    label = { Text(layout.label(r), fontWeight = if (route == r) FontWeight.SemiBold else FontWeight.Normal) },
+                                    icon = { Icon(navIcon(r, route == r), null, modifier = Modifier.size(22.dp)) },
+                                    selected = route == r,
+                                    onClick = {
+                                        scope.launch { drawer.close() }
+                                        nav.navigate(r) { popUpTo("home"); launchSingleTop = true }
+                                    },
+                                    modifier = Modifier.height(48.dp),
+                                    colors = NavigationDrawerItemDefaults.colors(
+                                        unselectedContainerColor = Color.Transparent,
+                                        selectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                                        selectedIconColor = MaterialTheme.colorScheme.primary,
+                                        selectedTextColor = MaterialTheme.colorScheme.onSurface,
+                                        unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    ),
+                                )
+                            }
                         }
                         NavigationDrawerItem(
                             label = { Text("Edit sections") }, icon = { Icon(Icons.Rounded.Tune, null) }, selected = route == "settings",
@@ -307,29 +310,17 @@ private fun AppShell(activity: MainActivity) {
                 bottomBar = { Column {
                     val musicOn by com.blacklab.app.media.PlaybackService.running.collectAsStateWithLifecycle()
                     if (showBottom && musicOn) com.blacklab.app.ui.music.MiniPlayer(com.blacklab.app.ui.music.rememberPlayer(), bottomInset = false) { nav.navigate("nowplaying") { launchSingleTop = true } }
-                    AnimatedVisibility(showBottom && barShown, enter = slideInVertically(Motion.enter()) { it } + fadeIn(Motion.enter()), exit = slideOutVertically(Motion.exit()) { it } + fadeOut(Motion.exit())) {
-                        NavigationBar(containerColor = com.blacklab.app.ui.theme.LocalGlass.current.let { g -> if (g.enabled) g.barFill(MaterialTheme.colorScheme.surface, 0.86f) else MaterialTheme.colorScheme.surfaceContainerLow }, tonalElevation = 0.dp) {
-                            layout.tabs.forEach { r ->
-                                NavigationBarItem(
-                                    selected = route == r,
-                                    onClick = { if (route != r) navHaptics.tick(); nav.navigate(r) { popUpTo("home") { saveState = true }; launchSingleTop = true; restoreState = true } },
-                                    icon = {
-                                        androidx.compose.animation.Crossfade(route == r, animationSpec = Motion.enter(200), label = "tab") { sel ->
-                                            Icon(navIcon(r, sel), layout.label(r))
-                                        }
-                                    },
-                                    label = { Text(layout.label(r), maxLines = 1) },
-                                    colors = androidx.compose.material3.NavigationBarItemDefaults.colors(indicatorColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)),
-                                )
-                            }
-                        }
+                    AnimatedVisibility(showBottom, enter = slideInVertically(Motion.emphasized()) { it } + fadeIn(Motion.enter()), exit = slideOutVertically(Motion.exit()) { it } + fadeOut(Motion.exit())) {
+                        com.blacklab.app.ui.components.FloatingNavBar(
+                            tabs = layout.tabs, selected = route, label = { layout.label(it) }, icon = { r, sel -> navIcon(r, sel) },
+                            onSelect = { r -> if (route != r) { navHaptics.tick(); nav.navigate(r) { popUpTo("home") { saveState = true }; launchSingleTop = true; restoreState = true } } },
+                        )
                     }
                 } },
                 contentWindowInsets = androidx.compose.foundation.layout.WindowInsets(0, 0, 0, 0),
             ) { pad ->
-                Box(Modifier.fillMaxSize().padding(bottom = if (showBottom && barShown) pad.calculateBottomPadding() else 0.dp).background(MaterialTheme.colorScheme.background)
-                    .nestedScroll(barScroll)) {
-                    NavGraph(nav)
+                Box(Modifier.fillMaxSize().padding(bottom = if (showBottom) pad.calculateBottomPadding() else 0.dp).background(MaterialTheme.colorScheme.background)) {
+                    NavGraph(nav, layout.tabs.toSet())
                 }
             }
         }
@@ -349,16 +340,33 @@ private fun androidx.navigation.NavGraphBuilder.screen(
 
 @OptIn(androidx.compose.animation.ExperimentalSharedTransitionApi::class)
 @Composable
-private fun NavGraph(nav: androidx.navigation.NavHostController) {
+private fun NavGraph(nav: androidx.navigation.NavHostController, tabs: Set<String>) {
+    // Switching tabs fades through (no sideways motion, like changing rooms); opening a screen slides it in from the side
+    fun base(r: String?) = r?.substringBefore('?')?.substringBefore('/')
+    fun androidx.compose.animation.AnimatedContentTransitionScope<androidx.navigation.NavBackStackEntry>.isTabSwitch() =
+        base(initialState.destination.route) in tabs && base(targetState.destination.route) in tabs
     // Shared-element scope: lets a task or note card grow into its screen and shrink back
     androidx.compose.animation.SharedTransitionLayout {
     androidx.compose.runtime.CompositionLocalProvider(com.blacklab.app.ui.components.LocalSharedScope provides this) {
     NavHost(
         nav, startDestination = "home",
-        enterTransition = { fadeIn(Motion.enter(320)) + androidx.compose.animation.slideInHorizontally(Motion.enter()) { it / 12 } },
-        exitTransition = { fadeOut(Motion.exit(200)) + androidx.compose.animation.slideOutHorizontally(Motion.enter()) { -it / 24 } },
-        popEnterTransition = { fadeIn(Motion.enter(320)) + androidx.compose.animation.slideInHorizontally(Motion.enter()) { -it / 24 } },
-        popExitTransition = { fadeOut(Motion.exit(200)) + androidx.compose.animation.slideOutHorizontally(Motion.enter()) { it / 12 } },
+        enterTransition = {
+            if (isTabSwitch()) fadeIn(androidx.compose.animation.core.tween(if (Motion.reduced) 0 else 240, delayMillis = if (Motion.reduced) 0 else 70, easing = Motion.ease)) +
+                androidx.compose.animation.scaleIn(Motion.emphasized(320), initialScale = 0.985f)
+            else fadeIn(Motion.enter(300)) + androidx.compose.animation.slideInHorizontally(Motion.emphasized(380)) { it / 6 }
+        },
+        exitTransition = {
+            if (isTabSwitch()) fadeOut(Motion.exit(90))
+            else fadeOut(Motion.exit(220)) + androidx.compose.animation.slideOutHorizontally(Motion.enter(380)) { -it / 14 }
+        },
+        popEnterTransition = {
+            if (isTabSwitch()) fadeIn(androidx.compose.animation.core.tween(if (Motion.reduced) 0 else 240, delayMillis = if (Motion.reduced) 0 else 70, easing = Motion.ease))
+            else fadeIn(Motion.enter(300)) + androidx.compose.animation.slideInHorizontally(Motion.emphasized(380)) { -it / 14 }
+        },
+        popExitTransition = {
+            if (isTabSwitch()) fadeOut(Motion.exit(90))
+            else fadeOut(Motion.exit(200)) + androidx.compose.animation.slideOutHorizontally(Motion.enter(340)) { it / 6 }
+        },
     ) {
         screen("home") { HomeScreen() }
         screen("camera?mode={mode}", arguments = listOf(navArgument("mode") { defaultValue = "photo" })) {
