@@ -10,8 +10,8 @@ The browser can't speak SSH, so the companion runs OpenSSH's own client (`ssh`) 
     GET  /local/term/hosts   saved hosts (config "ssh_hosts" + this computer over Tailscale)
 
 Safety, on purpose:
-  * Only the BlackLab Desktop page on this computer may use it: the /local/* guard plus a stricter origin check (the
-    github.io copy of the app can't open a terminal), and the Tailscale listener never serves /local/*.
+  * Only the BlackLab Desktop page on this computer may use it: the /local/* guard plus a stricter origin check (only the
+    copy served on this computer can open a terminal), and the Tailscale listener never serves /local/*.
   * The destination is validated (user, host and port patterns, `--` before it) and passed as an argument list —
     nothing is ever handed to a shell on this side. No agent or X11 forwarding, no port forwards.
   * Host keys: `StrictHostKeyChecking=accept-new` — new hosts are remembered, a CHANGED key is refused by OpenSSH.

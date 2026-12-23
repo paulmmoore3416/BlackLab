@@ -22,8 +22,9 @@ from pathlib import Path
 
 
 def allowed_origins(host: str, port: int) -> set[str]:
-    # app://obsidian.md: the BlackLab Assistant plugin in Obsidian desktop (no web page can claim that origin)
-    return {f"http://{host}:{port}", f"http://localhost:{port}", "https://paulmmoore3416.github.io", "app://obsidian.md"}
+    # app://obsidian.md: the BlackLab Assistant plugin in Obsidian desktop (no web page can claim that origin).
+    # The Desktop UI is served only from here; no hosted copy (such as the old GitHub Pages one) is trusted.
+    return {f"http://{host}:{port}", f"http://localhost:{port}", "app://obsidian.md"}
 
 
 def allowed_hosts(host: str, port: int) -> set[str]:

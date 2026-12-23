@@ -13,7 +13,7 @@ Pro camera & photo editor · dictation · audio recorder · Word class documents
 [![Jetpack Compose](https://img.shields.io/badge/Jetpack%20Compose-Material%203-4285F4?logo=jetpackcompose&logoColor=white)](https://developer.android.com/compose)
 [![Android CI](https://github.com/paulmmoore3416/BlackLab/actions/workflows/android.yml/badge.svg)](https://github.com/paulmmoore3416/BlackLab/actions/workflows/android.yml)
 
-[Download APK](https://github.com/paulmmoore3416/BlackLab/releases/latest) · [Features](#features) · [Install](#install) · [Build from source](#build-from-source) · [Architecture](docs/ARCHITECTURE.md)
+[Features](#features) · [Requirements](#requirements) · [Build from source](#build-from-source) · [Architecture](docs/ARCHITECTURE.md)
 
 </div>
 
@@ -256,19 +256,10 @@ Internal storage/BlackLab/
 └── Backups/           Automatic encrypted backups (.blbackup)
 ```
 
-## Install
+## Requirements
 
-1. Download **`BlackLab-v5.10.0.apk`** from the [latest release](https://github.com/paulmmoore3416/BlackLab/releases/latest).
-   Verify it with the published SHA-256: [`BlackLab-v5.10.0.apk.sha256`](releases/BlackLab-v5.10.0.apk.sha256).
-2. On the phone, allow your browser/Files app to **install unknown apps** when prompted.
-3. Open BlackLab and follow onboarding: name & title, account names, then grant
-   **All-files access** (creates the BlackLab folder), **camera & microphone**, **notifications** and optionally **calendars**.
+BlackLab is a personal project and isn't offered for download.
 
-Or with USB debugging: `adb install BlackLab-v5.10.0.apk`
-
-From 4.3.0 on, BlackLab can update itself: **Settings › App updates › Check now**. Android asks once for permission to install updates.
-
-### Requirements
 - Android **15+** (API 35); targets Android 16 (API 36). Tested on an Android 16 emulator; installed and launched on a Pixel 10 Pro XL running Android 17
 - Google Play services for the document scanner, code scanner and OCR
 - Live transcription uses the on-device speech pack (Settings › System › Languages › Speech)
