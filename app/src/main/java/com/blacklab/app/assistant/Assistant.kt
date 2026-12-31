@@ -943,8 +943,11 @@ User: $text"""
         val links = hits.take(3).map { Link(it.entry.title.take(28), "kbentry?id=" + android.net.Uri.encode(it.entry.id)) }
         if (s.asstUseNano && Nano.ready) {
             val notes = hits.mapIndexed { i, h -> "[${i + 1}] ${h.entry.title}: ${com.blacklab.app.knowledge.Text.bestSentences(h.entry.body, question, 6).joinToString(" ").take(800)}" }.joinToString("\n")
-            val out = Nano.generate("Answer the question in 2-5 plain sentences using these expert notes (cite [n] when used). If they don't cover it, say what you know and that it's general knowledge.\n\n$notes\n\nQuestion: $question", 0.25f, s.asstNanoTokens)
-            if (!out.isNullOrBlank()) return Reply(out, links, source = "Knowledge · ${base?.title ?: ""} · ${Nano.engineShort}")
+            val asked = System.currentTimeMillis()
+            val out = Nano.generate("Answer the question in 2-5 plain sentences using these expert notes (cite [n] when used). If they don't cover it, say what you know and that it's general knowledge.\n\n$notes\n\nQuestion: $question", 0.25f, s.asstNanoTokens,
+                onText = { t -> streaming.value = t.ifBlank { null } }, onNote = { n -> streamNote.value = n })
+            val speed = DesktopAi.speed.value?.takeIf { it.at >= asked }?.label
+            if (!out.isNullOrBlank()) return Reply(out, links, source = "Knowledge · ${base?.title ?: ""} · ${speed ?: Nano.engineShort}")
         }
         val text = com.blacklab.app.knowledge.Text.bestSentences(top.entry.body, question, 4).joinToString(" ")
         return Reply(text + "\n\n— ${base?.title ?: "Knowledge"} › ${top.entry.title}", links, source = "Knowledge · offline")
