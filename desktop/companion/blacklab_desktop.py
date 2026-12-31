@@ -2946,7 +2946,8 @@ def atlas_pass(force=False):
             r["import"] = a.import_vaults()
             r["write"] = a.write()
         if CONFIG.get("entities", True) is not False:
-            r["entities"] = vault_entities.locked_run(VAULT, CONFIG, a, llm=True, host=OLLAMA, mining=agents.mining_active, lock=VAULT.lock)
+            r["entities"] = vault_entities.locked_run(VAULT, CONFIG, a, llm=True, host=OLLAMA, mining=agents.mining_active, lock=VAULT.lock,
+                                                       ctx_for=num_ctx)
             if r["entities"]:
                 with VAULT.lock:
                     a.write()  # cards show their people & topics

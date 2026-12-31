@@ -17,6 +17,7 @@ Your home AI server (ff4, the Alienware Area-51 R5) is now BlackLab's brain. The
 ### Fixed
 - **The phone saw the computer as offline when it wasn't.** The link check asked Ollama for its models on every check, which could take 3 seconds with a busy or remote server, and the phone gives up after 1.5 seconds. The companion now keeps that list fresh in the background and answers in about a millisecond.
 - **Models reloaded from disk for no reason.** One context size was sent with every model. A model whose own size differed, or a server shared with Open WebUI, reloaded on each switch, which takes 40–150 s from a hard drive. Each model now gets its own size, or a `"num_ctx_by_model"` override.
+- **The vault's people-and-topics scan slowed the assistant down.** It used the chat model with a fixed 8192 context size, so it queued ahead of your questions and made the server reload the model (up to 20 s before the first word). It now sends each model's own size, and `"entities_model"` can move it to the quick model on its own GPU.
 - **A shared AI server's models were unloaded after heavy jobs.** `rebalance()` now leaves them alone when `"ai_server"` is set.
 
 ## [Unreleased] — desktop companion 1.17.0
