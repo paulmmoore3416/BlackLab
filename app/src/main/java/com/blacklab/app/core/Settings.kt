@@ -99,7 +99,7 @@ data class Settings(
     val asstName: String = "BlackLab",
     val asstPersona: String = "LAIDBACK", // LAIDBACK, PROFESSIONAL, CONCISE
     val asstSpeak: Boolean = true,
-    val asstVoiceEngine: String = "AUTO", // AUTO, ELEVENLABS, DEVICE
+    val asstVoiceEngine: String = "AUTO", // AUTO, HOME (Kokoro on the AI server), ELEVENLABS, DEVICE
     val asstElevenVoice: String = "CwhRBWXzGAHq8TQ4Fs17",
     val asstElevenModel: String = "eleven_flash_v2_5",
     val asstElevenStability: Int = 40,

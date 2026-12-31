@@ -149,8 +149,8 @@ object SettingsSchema {
         )),
         Section("voice", "Assistant voice", "voice", "Speech output and listening.", listOf(
             bool(Keys.ASST_SPEAK, "Speak replies", "Read replies aloud.", d.asstSpeak),
-            choice(Keys.ASST_VOICE_ENGINE, "Voice engine", "Auto uses ElevenLabs when online and within budget, otherwise the on-device voice.", d.asstVoiceEngine,
-                "AUTO" to "Auto", "ELEVENLABS" to "ElevenLabs only", "DEVICE" to "On-device only"),
+            choice(Keys.ASST_VOICE_ENGINE, "Voice engine", "Auto uses ElevenLabs when online and within budget, then your home AI server's voice (free, private), then the on-device voice. Home AI voice never spends ElevenLabs credits.", d.asstVoiceEngine,
+                "AUTO" to "Auto", "HOME" to "Home AI voice", "ELEVENLABS" to "ElevenLabs only", "DEVICE" to "On-device only"),
             choice(Keys.ASST_ELEVEN_VOICE, "ElevenLabs voice", "Laid-back, gravelly male voices work best for the default personality.", d.asstElevenVoice,
                 "CwhRBWXzGAHq8TQ4Fs17" to "Roger · laid-back, casual, resonant",
                 "N2lVS1w4EtoT3dr4eOWO" to "Callum · husky",

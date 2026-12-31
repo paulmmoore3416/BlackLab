@@ -213,6 +213,10 @@ fun AssistantScreen(startListening: Boolean = false) {
     val ask by com.blacklab.app.MainActivity.pendingAsk.collectAsStateWithLifecycle()
     LaunchedEffect(ask) { ask?.let { com.blacklab.app.MainActivity.pendingAsk.value = null; send(it) } }
     LaunchedEffect(messages.size) { if (messages.isNotEmpty()) listState.animateScrollToItem(messages.size - 1) }
+    // the reply being written: keep its bubble in view as it grows
+    val live by assistant.streaming.collectAsStateWithLifecycle()
+    val liveNote by assistant.streamNote.collectAsStateWithLifecycle()
+    LaunchedEffect(live?.length?.div(80), busy) { if (busy && live != null) listState.scrollToItem(listState.layoutInfo.totalItemsCount.coerceAtLeast(1) - 1) }
 
     Scaffold(
         topBar = {
@@ -262,7 +266,11 @@ fun AssistantScreen(startListening: Boolean = false) {
                         link.url != null -> Files.openUrl(ctx, link.url)
                     }
                 } }
-                if (busy) item { Text("Thinking…", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                if (busy) item(key = "live") {
+                    val t = live
+                    if (t != null) Bubble(Msg(-1L, false, "$t ▍", Time.now(), source = Nano.engine)) {}
+                    else Text(liveNote ?: "Thinking…", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
             }
             pending?.let { p ->
                 Surface(color = MaterialTheme.colorScheme.secondaryContainer, modifier = Modifier.fillMaxWidth()) {
