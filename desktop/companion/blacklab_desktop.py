@@ -133,9 +133,11 @@ def keep_alive():
     return int(v) if isinstance(v, (int, float)) or (isinstance(v, str) and v.lstrip("-").isdigit()) else v
 
 
-def num_ctx() -> int:
-    """One context size everywhere — Ollama reloads the whole model when it changes."""
-    return int(CONFIG.get("num_ctx", 8192))
+def num_ctx(model: str | None = None) -> int:
+    """The context size to send with [model]: its own (Modelfile num_ctx), a config "num_ctx_by_model" override, or
+    config "num_ctx". Ollama reloads a model whenever a request asks for a different size than the loaded copy has,
+    so every caller sends the model's own size — the same one Open WebUI and anything else on the server sends."""
+    return OLLAMA_STATE.ctx_for(model)
 
 
 PHONE = {"last_seen": 0, "model": ""}  # the phone's last authenticated contact
@@ -160,6 +162,11 @@ def http_json(url: str, body=None, headers=None, timeout=30, method=None):
         if why:
             e.msg = f"{e.msg}: {str(why)[:300]}"
         raise
+
+
+import ollama_state  # noqa: E402  (the AI server's models, kept fresh in the background — unit tested)
+
+OLLAMA_STATE = ollama_state.OllamaState(lambda u, b=None, timeout=30: http_json(u, b, timeout=timeout), lambda: OLLAMA, CONFIG)
 
 
 def adb_path() -> str | None:
@@ -248,11 +255,8 @@ def adb_reverse_all():
 
 
 def ollama_models(include_embed=False):
-    try:
-        tags = http_json(f"{OLLAMA}/api/tags", timeout=3)
-        return [m["name"] for m in tags.get("models", []) if include_embed or "embed" not in m["name"]]
-    except Exception:
-        return []
+    """The installed models, from the background copy (ollama_state): never a network wait on the phone's link check."""
+    return OLLAMA_STATE.models(include_embed)
 
 
 MODELS = ai_models.Models(CONFIG, SECRETS, CACHE_DIR, ollama_models=lambda: ollama_models())
@@ -650,7 +654,7 @@ def consolidate_memory(since: str | None, until: str) -> int:
                   "If there is nothing worth keeping, answer NONE.")
         task_step("model", f"Asked {model} for durable facts", f"{len(chats)} exchange(s) since {since}")
         r = http_json(f"{OLLAMA}/api/generate", {"model": model, "prompt": prompt, "stream": False, "think": False, "keep_alive": keep_alive(),
-                                                 "options": {"temperature": 0.2, "num_predict": 300, "num_ctx": num_ctx()}}, timeout=170)
+                                                 "options": {"temperature": 0.2, "num_predict": 300, "num_ctx": num_ctx(model)}}, timeout=170)
         text = re.sub(r"<think>.*?</think>", "", r.get("response", ""), flags=re.S)
         facts = [ln[2:].strip()[:200] for ln in text.splitlines() if ln.startswith("- ")][:5]
         facts = [redact(f) for f in facts if not CLINICAL_RE.search(f) and
@@ -825,7 +829,7 @@ def answer_from_docs(question: str) -> tuple[str, str]:
     passages = "\n\n".join(f"[{_home_rel(p)}]\n{c}" for _, p, c in hits)
     task_step("model", f"Asked {model} to answer from {len(sources)} document(s)", ", ".join(sources))
     r = http_json(f"{OLLAMA}/api/generate", {
-        "model": model, "stream": False, "think": False, "keep_alive": keep_alive(), "options": {"temperature": 0.2, "num_predict": 400, "num_ctx": num_ctx()},
+        "model": model, "stream": False, "think": False, "keep_alive": keep_alive(), "options": {"temperature": 0.2, "num_predict": 400, "num_ctx": num_ctx(model)},
         "prompt": f"Answer the question using only these passages from the user's own files. Be brief. If they don't answer it, say so.\n\n"
                   f"{passages}\n\nQuestion: {question}"}, timeout=170)
     text = re.sub(r"<think>.*?</think>", "", r.get("response", ""), flags=re.S).strip()
@@ -1588,7 +1592,7 @@ def make_advisor(main_model: str, private: bool = False, text: str = "") -> "adv
         r = http_json(f"{OLLAMA}/api/chat", {"model": local_model, "stream": False, "think": True,
                                             "keep_alive": keep_alive() if local_model == main_model else "2m",
                                             "messages": [{"role": "system", "content": advisor.SYSTEM}, {"role": "user", "content": p}],
-                                            "options": {"temperature": 0.2, "num_ctx": num_ctx(), "num_predict": 2048}}, timeout=240)
+                                            "options": {"temperature": 0.2, "num_ctx": num_ctx(local_model), "num_predict": 2048}}, timeout=240)
         return (r.get("message") or {}).get("content", "")
 
     if mode == "claude" and not private and not CLINICAL_RE.search(text or "") and MODELS.claude_exe():
@@ -1653,7 +1657,7 @@ def ollama_chat(text, model, phone, history=(), use_memory=True, rounds=4, seed=
     while n < rounds + extra:
         n += 1
         r = http_json(f"{OLLAMA}/api/chat", {"model": model, "messages": msgs, "tools": tools, "stream": False, "think": False, "keep_alive": keep_alive(),
-                                            "options": {"temperature": 0.3, "num_ctx": num_ctx()}}, timeout=180)
+                                            "options": {"temperature": 0.3, "num_ctx": num_ctx(model)}}, timeout=180)
         msg = r.get("message", {})
         calls = msg.get("tool_calls") or []
         if not calls:
@@ -1760,7 +1764,11 @@ def _assistant(body):
         body = {**body, "model": ai_models.model_of(chosen)}
     models = ollama_models()
     if models:
-        model = body.get("model") if body.get("model") in models else default_model(models)
+        # by task (ollama_state.pick_model): "think hard…" → the deep model; a phone waiting on a reply never starts its cold load
+        model, why = OLLAMA_STATE.pick_model(default_model(models), text, 900, str(body.get("model") or ""),
+                                             allow_cold="phone" not in str(body.get("origin") or "").lower())
+        if why != "default":
+            task_step("model", f"Model by task: {model} ({why})")
         rounds, seed = int(body.get("rounds") or 4), []
         if guards.RE_WORDS.search(text):
             rounds = max(rounds, 7)  # overview → strings → xrefs → decompile → answer
@@ -1911,9 +1919,37 @@ def gemini_text(prompt: str, temperature=0.3, max_tokens=400) -> str | None:
         return None
 
 
+def _phone_request(body) -> str:
+    """What the user actually said, for routing: the phone's prompts end with "User: <message>"."""
+    if body.get("request"):
+        return str(body["request"])[:2000]
+    prompt = str(body.get("prompt", ""))
+    return prompt.rsplit("\nUser: ", 1)[-1][:2000] if "\nUser: " in prompt else ""
+
+
+def _phone_ollama_body(body, model: str, stream: bool) -> dict:
+    return {"model": model, "prompt": str(body.get("prompt", ""))[:24000], "stream": stream, "think": False, "keep_alive": keep_alive(),
+            "options": {"temperature": float(body.get("temperature", 0.3)), "num_predict": int(body.get("max_tokens", 320)), "num_ctx": num_ctx(model)}}
+
+
+def _phone_pick(body) -> tuple[str, str]:
+    chosen = str(body.get("model") or "")
+    want = ai_models.model_of(chosen) if ai_models.provider_of(chosen) == "local" else ""
+    # the phone waits about 90 s: never start a minutes-long cold load of the deep model for it
+    return OLLAMA_STATE.pick_model(default_model(ollama_models()), _phone_request(body), int(body.get("max_tokens", 320)), want, allow_cold=False)
+
+
+def _phone_extra(model: str, why: str, stats: dict) -> dict:
+    """What the phone shows next to a reply: which server answered, how fast, and why that model."""
+    srv = OLLAMA_STATE.server()
+    return {"server": srv["name"], "server_label": srv["label"], "route": why, "tok_s": stats.get("tok_s", 0.0),
+            "load_s": stats.get("load_s", 0.0), "cold": stats.get("cold", False), "seconds": stats.get("seconds", 0.0)}
+
+
 def phone_generate(body):
     """Raw generation for the phone's AI features (assistant router, summaries, Talk, Ask my files).
-    With "model": "claude:…" or "gemini:…" the phone's chosen cloud model answers instead (the phone saves the turn)."""
+    With "model": "claude:…" or "gemini:…" the phone's chosen cloud model answers instead (the phone saves the turn).
+    A local model is picked by task (ollama_state.pick_model): quick jobs, everyday, or deep when asked to think hard."""
     chosen = str(body.get("model") or "")
     if ai_models.provider_of(chosen) in ("claude", "gemini"):
         r = MODELS.generate(chosen, str(body.get("prompt", ""))[:60000], float(body.get("temperature", 0.3)), max(int(body.get("max_tokens", 900)), 900))
@@ -1924,14 +1960,54 @@ def phone_generate(body):
         if text:
             return {"text": text, "model": "gemini (cloud)"}
         raise RuntimeError("Ollama isn't running")
-    want = ai_models.model_of(chosen) if ai_models.provider_of(chosen) == "local" else ""
-    model = want if want in models else default_model(models)
-    r = http_json(f"{OLLAMA}/api/generate", {
-        "model": model, "prompt": str(body.get("prompt", ""))[:24000], "stream": False, "think": False, "keep_alive": keep_alive(),
-        "options": {"temperature": float(body.get("temperature", 0.3)), "num_predict": int(body.get("max_tokens", 320)), "num_ctx": num_ctx()},
-    }, timeout=170)
+    model, why = _phone_pick(body)
+    t0 = time.time()
+    r = http_json(f"{OLLAMA}/api/generate", _phone_ollama_body(body, model, False), timeout=170)
+    stats = OLLAMA_STATE.record(model, r, time.time() - t0)
     text = re.sub(r"<think>.*?</think>", "", r.get("response", ""), flags=re.S).strip()
-    return {"text": text, "model": model}
+    return {"text": text, "model": model, **_phone_extra(model, why, stats)}
+
+
+def visible_text(raw: str) -> str:
+    """The reply without a <think> block (a block still open shows nothing yet)."""
+    t = re.sub(r"<think>.*?</think>", "", raw, flags=re.S)
+    if "<think>" in t:
+        t = t.split("<think>", 1)[0]
+    return t.lstrip()
+
+
+def phone_generate_stream(body):
+    """/phone/generate with "stream": true — one JSON object per line as the reply is written:
+    {"delta": "..."}… then {"done": true, "text": <whole reply>, "model": …, "tok_s": …}. Cloud models and the
+    Gemini fallback answer in one piece (a single done line), so the phone handles every case the same way."""
+    chosen = str(body.get("model") or "")
+    if ai_models.provider_of(chosen) in ("claude", "gemini") or not ollama_models():
+        r = phone_generate(body)
+        yield {"done": True, **r}
+        return
+    model, why = _phone_pick(body)
+    yield {"model": model, "route": why, "loading": not OLLAMA_STATE.is_loaded(model)}
+    t0 = time.time()
+    req = urllib.request.Request(f"{OLLAMA}/api/generate", data=json.dumps(_phone_ollama_body(body, model, True)).encode(),
+                                 headers={"Content-Type": "application/json"}, method="POST")
+    raw, sent, final = "", 0, {}
+    with urllib.request.urlopen(req, timeout=170) as resp:
+        for line in resp:
+            if not line.strip():
+                continue
+            j = json.loads(line)
+            if j.get("error"):
+                raise RuntimeError(j["error"])
+            raw += j.get("response", "")
+            shown = visible_text(raw)
+            if len(shown) > sent:
+                yield {"delta": shown[sent:]}
+                sent = len(shown)
+            if j.get("done"):
+                final = j
+                break
+    stats = OLLAMA_STATE.record(model, final, time.time() - t0)
+    yield {"done": True, "text": visible_text(raw).strip(), "model": model, **_phone_extra(model, why, stats)}
 
 
 def phone_ask(body):
@@ -2055,6 +2131,27 @@ class Handler(SimpleHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    def stream_lines(self, items):
+        """Newline-delimited JSON, written as it's made (HTTP/1.0: the end of the reply is the end of the stream).
+        An error after the first line becomes a last {"error": …} line, since the status is already sent."""
+        self.send_response(200)
+        self.cors()
+        self.send_header("Content-Type", "application/x-ndjson")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Accel-Buffering", "no")
+        self.end_headers()
+        try:
+            for item in items:
+                self.wfile.write((json.dumps(item) + "\n").encode())
+                self.wfile.flush()
+        except (BrokenPipeError, ConnectionResetError):
+            return  # the phone stopped listening (a new question, or it went out of range)
+        except Exception as e:  # noqa: BLE001
+            try:
+                self.wfile.write((json.dumps({"error": str(e)[:300]}) + "\n").encode())
+            except OSError:
+                pass
+
     def host_ok(self) -> bool:
         return (self.headers.get("Host") or "").lower() in ALLOWED_HOSTS
 
@@ -2149,8 +2246,9 @@ class Handler(SimpleHTTPRequestHandler):
         if self.path == "/phone/status":
             if not self.phone_guard():
                 return
-            models = ollama_models()
+            models = OLLAMA_STATE.models(max_age=float("inf"))  # the background copy: answers in milliseconds
             return self.reply(200, {"ok": True, "ollama": bool(models), "model": default_model(models), "models": models, "version": VERSION,
+                                    "server": OLLAMA_STATE.server(), "routes": CONFIG.get("model_routes") or {},
                                     "host": os.uname().nodename, "keep_alive": str(CONFIG.get("keep_alive", "30m")),
                                     # 1.14: what the phone's Terminal needs to SSH in over Tailscale (Tailscale SSH: no keys)
                                     "ssh": {"tailnet": TAILNET.get("url", ""), "user": getpass.getuser(), "name": os.uname().nodename}})
@@ -2275,6 +2373,8 @@ class Handler(SimpleHTTPRequestHandler):
             try:
                 body = json.loads(self.rfile.read(min(int(self.headers.get("Content-Length") or 0), 200_000)) or b"{}")
                 if self.path == "/phone/generate":
+                    if body.get("stream"):
+                        return self.stream_lines(phone_generate_stream(body))
                     return self.reply(200, phone_generate(body))
                 elif self.path == "/phone/tool":
                     tname = body.get("name", "")
@@ -2392,8 +2492,9 @@ def local_generate(prompt: str, max_tokens: int = 360) -> str:
     models = ollama_models()
     if not models:
         raise RuntimeError("the local model (Ollama) isn't running")
-    r = http_json(f"{OLLAMA}/api/generate", {"model": default_model(models), "prompt": prompt[:24000], "stream": False, "think": False,
-                                             "keep_alive": keep_alive(), "options": {"temperature": 0.2, "num_predict": max_tokens, "num_ctx": num_ctx()}}, timeout=170)
+    model = default_model(models)
+    r = http_json(f"{OLLAMA}/api/generate", {"model": model, "prompt": prompt[:24000], "stream": False, "think": False,
+                                             "keep_alive": keep_alive(), "options": {"temperature": 0.2, "num_predict": max_tokens, "num_ctx": num_ctx(model)}}, timeout=170)
     return re.sub(r"<think>.*?</think>", "", r.get("response", ""), flags=re.S).strip()
 
 
@@ -3078,7 +3179,7 @@ def keep_warm_keeper():
             cfg = load_json(CONFIG_DIR / "config.json", {})
             CONFIG["keep_alive"] = cfg.get("keep_alive", "30m")
             r = keep_warm.pass_once(cfg, lambda u, b=None, timeout=30: http_json(u, b, timeout=timeout), agents.mining_active,
-                                    OLLAMA, cfg.get("model") or "qwen3:8b", num_ctx())
+                                    OLLAMA, cfg.get("model") or "qwen3:8b", num_ctx(cfg.get("model") or "qwen3:8b"))
             if r != KEEP_WARM["last"] and r not in ("ok", "off"):
                 print(f"keep-warm: {r}", flush=True)
             KEEP_WARM.update(last=r, at=int(time.time()))
@@ -3091,6 +3192,7 @@ def main():
     migrate_old_folders()
     _private_dir(AI_DIR, DOWNLOADS_DIR, DOCS_DIR, CHAT_DIR, TASK_LOG_DIR)
     ensure_phone_token()
+    OLLAMA_STATE.start()
     threading.Thread(target=keep_usb_link, daemon=True).start()
     threading.Thread(target=memory_keeper, daemon=True).start()
     threading.Thread(target=keep_warm_keeper, daemon=True, name="keep-warm").start()
