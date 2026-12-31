@@ -2,6 +2,23 @@
 
 All notable changes to BlackLab are documented here. The project follows [Semantic Versioning](https://semver.org/).
 
+## [5.21.0] — Unreleased — desktop companion 1.18.0
+
+Your home AI server (ff4, the Alienware Area-51 R5) is now BlackLab's brain. The assistant answers word by word, talks with the server's own free voice, shows which machine and model answered and how fast, and still reaches the server directly when the BlackLab computer is away.
+
+### Added
+- **Replies appear as they're written.** The assistant's answer streams into the chat from the computer (or the AI server). The first words arrive in under half a second instead of after the whole reply. While a model loads from disk you see "Warming up ff4-chat…" instead of a silent wait. Commands the AI picks ("COMMAND: …") never flash on screen.
+- **Home AI voice.** Spoken replies can use Kokoro on the AI server: free, private, and about a second per sentence. Auto still uses ElevenLabs first, then the home voice when ElevenLabs is offline or over budget, then the phone's own voice. The new *Home AI voice* engine never spends ElevenLabs credits. The desktop UI's voice falls back to it too (ElevenLabs → Kokoro → Piper). Configure it with `"voice": {"kokoro_url", "kokoro_voice"}`.
+- **Which machine answered, and how fast.** Replies are labeled like "ff4 · ff4-chat · 31 tok/s", and say how long a cold model took to warm up. Assistant settings show the AI server, the models it has in memory and the last reply's speed.
+- **Straight to the AI server when the computer is away.** `desktop/ai-gateway` is a small gateway for the AI server. It listens on the server's Tailscale address only, has its own key, and only thinks and speaks: no files, tools or shell. When the BlackLab computer can't be reached, the phone's assistant uses it directly. Files, vault and jobs still wait for the computer. `desktop/ai-gateway/install.sh user@server` sets it up and gives the plugged-in phone its key.
+- **Models by task.** With `"model_routes": {"quick": …, "deep": …}`, short jobs go to the quick model, but only while it's loaded next to the everyday one, so it never evicts it. "Think hard", "deep dive", "step by step" or "use the big model" go to the deep model. The phone never starts the deep model's multi-minute cold load.
+- **One memory with Open WebUI.** Chats in the AI server's Open WebUI join BlackLab's chat history, and BlackLab's memory facts become Open WebUI Memories, so both know the same things. BlackLab only ever removes memories it added itself, and clinical text never crosses. Add an Open WebUI API key as `"openwebui"` in secrets.json and set `"openwebui": {"url", "name"}` in config.json.
+
+### Fixed
+- **The phone saw the computer as offline when it wasn't.** The link check asked Ollama for its models on every check, which could take 3 seconds with a busy or remote server, and the phone gives up after 1.5 seconds. The companion now keeps that list fresh in the background and answers in about a millisecond.
+- **Models reloaded from disk for no reason.** One context size was sent with every model. A model whose own size differed, or a server shared with Open WebUI, reloaded on each switch, which takes 40–150 s from a hard drive. Each model now gets its own size, or a `"num_ctx_by_model"` override.
+- **A shared AI server's models were unloaded after heavy jobs.** `rebalance()` now leaves them alone when `"ai_server"` is set.
+
 ## [Unreleased] — desktop companion 1.17.0
 
 Talk to the desktop AI out loud, hands-free, and have it talk back. The Moto Tab becomes a voice station beside the desk.

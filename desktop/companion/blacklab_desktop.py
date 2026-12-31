@@ -63,7 +63,7 @@ import router  # noqa: E402  (the fork layer: which tool, retry or stop, decided
 import personas  # noqa: E402  (the narrator and the buddy: which voice speaks a reply — unit tested)
 import ears as earslib  # noqa: E402  (offline speech-to-text for live voice conversations — unit tested)
 
-VERSION = "1.17.0"
+VERSION = "1.18.0"
 HOST, PORT = "127.0.0.1", int(os.environ.get("BLACKLAB_DESKTOP_PORT", "8770"))
 HOME = Path.home()
 WEB_DIR = Path(__file__).resolve().parent.parent / "web"
