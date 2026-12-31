@@ -165,7 +165,7 @@ dependencies {
     implementation("com.github.mwiede:jsch:2.28.9")
 
     // QR codes for Brainstorm Live Share links
-    implementation("com.google.zxing:core:3.5.4")
+    implementation("com.google.zxing:core:3.6.0")
 
     implementation("io.coil-kt:coil-compose:2.7.0")
     implementation("io.coil-kt:coil-video:2.7.0")
