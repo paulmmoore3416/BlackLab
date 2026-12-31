@@ -684,6 +684,37 @@ def memory_keeper():
         time.sleep(1800)
 
 
+# ---------------------------------------------------------------- Open WebUI (the AI server's web chat)
+#
+# One memory across BlackLab and Open WebUI (openwebui_sync.py): its chats join Chat History, and BlackLab's memory
+# facts become Open WebUI Memories. Needs secrets.json "openwebui" (an Open WebUI API key) and config.json
+# "openwebui": {"url": ..., "name": ...}. Every 15 minutes; idle without a key.
+
+OPENWEBUI = {"state": "off", "at": 0, "chats": 0, "memories": 0, "error": ""}
+
+
+def openwebui_keeper():
+    import openwebui_sync
+    time.sleep(90)
+    while True:
+        cfg, key = CONFIG.get("openwebui") or {}, SECRETS.get("openwebui")
+        if cfg.get("url") and key and cfg.get("enabled", True) is not False:
+            try:
+                sync = openwebui_sync.Sync(cfg["url"], key, http_json, CACHE_DIR / "openwebui-sync.json",
+                                           lambda you, reply, origin, source, when: archive_chat(you, reply, origin, source, when, ["openwebui"]),
+                                           memory_facts, lambda t: bool(CLINICAL_RE.search(t or "")), name=f"Open WebUI ({cfg.get('name') or 'AI server'})")
+                n = sync.pull_chats()
+                added, removed = sync.push_memory() if cfg.get("share_memory", True) is not False else (0, 0)
+                OPENWEBUI.update(state="ok", at=int(time.time()), chats=OPENWEBUI["chats"] + n, memories=len(sync.state["pushed"]), error="")
+                if n or added or removed:
+                    print(f"open webui: {n} new chat turn(s), memory +{added} -{removed}", flush=True)
+            except Exception as e:  # noqa: BLE001 — server asleep or key revoked: try again later
+                OPENWEBUI.update(state="error", at=int(time.time()), error=str(e)[:200])
+        else:
+            OPENWEBUI.update(state="off")
+        time.sleep(900)
+
+
 # ---------------------------------------------------------------- document search
 #
 # Documents/ and Downloads/ are indexed with a local embedding model (nomic-embed-text through Ollama) in
@@ -2045,6 +2076,35 @@ def tts(text: str, voice_id: str | None = None, settings: dict | None = None) ->
     return data
 
 
+def kokoro_url() -> str:
+    """Kokoro (an OpenAI-compatible speech server, e.g. on the ff4 AI server through the tunnel): config "voice": {"kokoro_url": ...}."""
+    return str((CONFIG.get("voice") or {}).get("kokoro_url") or "").rstrip("/")
+
+
+def tts_kokoro(text: str, voice: str | None = None) -> bytes | None:
+    """Free, private voice from the AI server's Kokoro. MP3; cached by voice + text like ElevenLabs."""
+    base = kokoro_url()
+    text = re.sub(r"\s+", " ", text or "").strip()[:1500]
+    if not base or not text:
+        return None
+    voice = voice or str((CONFIG.get("voice") or {}).get("kokoro_voice") or "am_michael")
+    CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    f = CACHE_DIR / ("kokoro-" + hashlib.sha1(f"{voice}|{text}".encode()).hexdigest() + ".mp3")
+    if f.exists():
+        return f.read_bytes()
+    req = urllib.request.Request(base + "/v1/audio/speech", method="POST", headers={"Content-Type": "application/json"},
+                                 data=json.dumps({"model": "kokoro", "input": text, "voice": voice, "response_format": "mp3", "speed": 1.0}).encode())
+    try:
+        with urllib.request.urlopen(req, timeout=30) as r:
+            data = r.read()
+    except Exception:  # noqa: BLE001 — the server is asleep or the tunnel is down: the caller falls back
+        return None
+    if len(data) < 200:
+        return None
+    f.write_bytes(data)
+    return data
+
+
 def tts_piper(text: str) -> bytes | None:
     """Offline voice: Piper on this computer (config.json "voice": {"piper": ..., "piper_model": ...})."""
     cfg = CONFIG.get("voice", {})
@@ -2266,7 +2326,7 @@ class Handler(SimpleHTTPRequestHandler):
                 models = ollama_models()
                 return self.reply(200, {"companion": True, "version": VERSION, "adb": adb_devices(), "ollama": models, "model": default_model(models),
                                         "phone_ai": {"paired_recently": time.time() - PHONE["last_seen"] < 600, "last_seen": PHONE["last_seen"], "phone": PHONE["model"]},
-                                        "keep_warm": dict(KEEP_WARM), "tailnet": dict(TAILNET),
+                                        "keep_warm": dict(KEEP_WARM), "tailnet": dict(TAILNET), "openwebui": dict(OPENWEBUI), "ai_server": OLLAMA_STATE.server(),
                                         "eleven": bool(SECRETS.get("elevenlabs")), "stt": ears().status(), "piper": piper_ready(), "personas": {k: bool(v.get("voice_id")) for k, v in (CONFIG.get("voice", {}).get("personas") or {}).items()}, "devdocs": bool(SECRETS.get("developer_knowledge")), "out": str(DOWNLOADS_DIR),
                                         "folders": {"ai": str(AI_DIR), "downloads": str(DOWNLOADS_DIR), "documents": str(DOCS_DIR),
                                                     "chat_history": str(CHAT_DIR) if CONFIG.get("chat_history", True) is not False else None},
@@ -2367,6 +2427,14 @@ class Handler(SimpleHTTPRequestHandler):
                 return self.reply(400, {"error": str(e)})
             except Exception as e:
                 return self.reply(500, {"error": str(e)})
+        if self.path == "/phone/tts":
+            if not self.phone_guard():
+                return
+            body = json.loads(self.rfile.read(min(int(self.headers.get("Content-Length") or 0), 20_000)) or b"{}")
+            data = tts_kokoro(str(body.get("text", "")), str(body.get("voice") or "") or None)
+            if not data:
+                return self.reply(204, raw=b"", ctype="audio/mpeg")
+            return self.reply(200, raw=data, ctype="audio/mpeg", headers={"X-BlackLab-Voice": "kokoro"})
         if self.path in ("/phone/generate", "/phone/ask", "/phone/tool"):
             if not self.phone_guard():
                 return
@@ -2422,13 +2490,16 @@ class Handler(SimpleHTTPRequestHandler):
             if self.path == "/local/adb/forward":
                 ok, msg = adb_forward(int(body.get("port", 8765)))
                 return self.reply(200 if ok else 409, {"ok": ok, "message": msg, "error": None if ok else msg})
-            if self.path == "/local/tts":  # engine: "eleven" (falls back to Piper when it can't), or "piper" (offline)
+            if self.path == "/local/tts":  # engine: "eleven" (falls back to Kokoro, then Piper), "kokoro" (the AI server) or "piper" (offline)
                 text = body.get("text", "")
                 # the narrator or the buddy (personas.py): picked from the question and the reply, or pinned by this device
                 who, vid, vs = personas.resolve(CONFIG, str(body.get("prompt") or ""), text, str(body.get("persona") or "auto"))
-                data = None if body.get("engine") == "piper" else tts(text, vid, vs if vid else None)
+                data = None if body.get("engine") in ("piper", "kokoro") else tts(text, vid, vs if vid else None)
                 if data:
                     return self.reply(200, raw=data, ctype="audio/mpeg", headers={"X-BlackLab-Voice": who if vid else "default"})
+                data = tts_kokoro(text) if body.get("engine") in ("kokoro", "eleven", None) else None
+                if data:
+                    return self.reply(200, raw=data, ctype="audio/mpeg", headers={"X-BlackLab-Voice": "kokoro"})
                 data = tts_piper(text) if body.get("engine") in ("piper", "eleven", None) else None
                 return self.reply(200, raw=data, ctype="audio/wav") if data else self.reply(204, raw=b"", ctype="audio/mpeg")
             if self.path == "/local/pull":
@@ -3193,6 +3264,7 @@ def main():
     _private_dir(AI_DIR, DOWNLOADS_DIR, DOCS_DIR, CHAT_DIR, TASK_LOG_DIR)
     ensure_phone_token()
     OLLAMA_STATE.start()
+    threading.Thread(target=openwebui_keeper, name="openwebui", daemon=True).start()
     threading.Thread(target=keep_usb_link, daemon=True).start()
     threading.Thread(target=memory_keeper, daemon=True).start()
     threading.Thread(target=keep_warm_keeper, daemon=True, name="keep-warm").start()
