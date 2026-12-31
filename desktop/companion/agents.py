@@ -304,7 +304,7 @@ def generate(prompt: str, schema: dict | None = None, max_tokens=900, temperatur
     model = model or C.default_model(models)
     body = {"model": model, "stream": False, "think": False, "keep_alive": C.keep_alive() if model == C.default_model(models) else "2m",
             "messages": [{"role": "user", "content": prompt, **({"images": images} if images else {})}],
-            "options": {"temperature": temperature, "num_predict": max_tokens, "num_ctx": C.num_ctx()}}
+            "options": {"temperature": temperature, "num_predict": max_tokens, "num_ctx": C.num_ctx(model)}}
     if schema:
         body["format"] = schema
     r = C.http_json(f"{C.OLLAMA}/api/chat", body, timeout=600)
@@ -312,7 +312,10 @@ def generate(prompt: str, schema: dict | None = None, max_tokens=900, temperatur
 
 
 def rebalance():
-    """After a heavy job: unload helper models and make sure the main model is fully back on the GPUs."""
+    """After a heavy job: unload helper models and make sure the main model is fully back on the GPUs.
+    Not on a shared AI server (config "ai_server", e.g. ff4): other apps there keep their own models loaded."""
+    if (C.CONFIG.get("ai_server") or {}).get("name"):
+        return
     try:
         main = C.default_model(C.ollama_models())
         ps = C.http_json(f"{C.OLLAMA}/api/ps", timeout=5).get("models", [])
@@ -324,7 +327,7 @@ def rebalance():
             C.http_json(f"{C.OLLAMA}/api/generate", {"model": main, "keep_alive": 0}, timeout=30)
             time.sleep(2)
             C.http_json(f"{C.OLLAMA}/api/generate", {"model": main, "prompt": "hi", "stream": False, "think": False, "keep_alive": C.keep_alive(),
-                                                    "options": {"num_ctx": C.num_ctx(), "num_predict": 1}}, timeout=180)
+                                                    "options": {"num_ctx": C.num_ctx(main), "num_predict": 1}}, timeout=180)
             C.task_step("model", f"Reloaded {main} fully onto the GPUs")
     except Exception as e:
         print(f"rebalance: {e}", file=sys.stderr, flush=True)

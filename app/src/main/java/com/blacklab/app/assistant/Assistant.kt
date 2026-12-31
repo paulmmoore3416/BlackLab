@@ -73,6 +73,10 @@ class Assistant(private val app: AppContainer) {
 
     val index = LocalIndex(app)
     val busy = MutableStateFlow(false)
+    /** The reply as the AI writes it (streamed from the computer or the AI server); null when nothing is being written. */
+    val streaming = MutableStateFlow<String?>(null)
+    /** What the AI is doing before the first word — "Warming up ff4-chat…" while a model loads from disk. */
+    val streamNote = MutableStateFlow<String?>(null)
     val pending = MutableStateFlow<Confirm?>(null)
     private val _events = MutableSharedFlow<Reply>(extraBufferCapacity = 8)
     /** Replies the phone UI should act on (navigate, launch an intent, run a scanner). */
@@ -97,6 +101,8 @@ class Assistant(private val app: AppContainer) {
             Reply("Whoa, something went sideways there: ${e.message ?: e.javaClass.simpleName}", source = "Error")
         } finally {
             busy.value = false
+            streaming.value = null
+            streamNote.value = null
         }
         append(Msg(System.nanoTime(), false, reply.text, Time.now(), reply.links, reply.source))
         if (origin == Origin.PHONE) _events.tryEmit(reply)
@@ -472,7 +478,14 @@ Otherwise answer the user directly ${if (cloud) "— as fully as the question ne
 $ctx${if (cloud) recentTurns() else ""}
 User: $text"""
         var label = Nano.engine
-        val out = if (picked == null) Nano.generate(prompt, s.asstNanoTemp / 100f, s.asstNanoTokens) ?: return null else {
+        val asked = System.currentTimeMillis()
+        val out = if (picked == null) {
+            // stream the answer into the chat as it's written; a COMMAND: line stays hidden (it runs instead)
+            Nano.generate(prompt, s.asstNanoTemp / 100f, s.asstNanoTokens,
+                onText = { t -> streaming.value = t.ifBlank { null } }, onNote = { n -> streamNote.value = n })
+                ?.also { DesktopAi.speed.value?.takeIf { sp -> sp.at >= asked }?.let { sp -> label = sp.label.ifBlank { label } } }
+                ?: return null
+        } else {
             val r = generateWith(picked, prompt)
             if (r.text == null) {
                 // the picked model can't answer right now: say so, then let Auto try so Paul still gets an answer
@@ -930,8 +943,11 @@ User: $text"""
         val links = hits.take(3).map { Link(it.entry.title.take(28), "kbentry?id=" + android.net.Uri.encode(it.entry.id)) }
         if (s.asstUseNano && Nano.ready) {
             val notes = hits.mapIndexed { i, h -> "[${i + 1}] ${h.entry.title}: ${com.blacklab.app.knowledge.Text.bestSentences(h.entry.body, question, 6).joinToString(" ").take(800)}" }.joinToString("\n")
-            val out = Nano.generate("Answer the question in 2-5 plain sentences using these expert notes (cite [n] when used). If they don't cover it, say what you know and that it's general knowledge.\n\n$notes\n\nQuestion: $question", 0.25f, s.asstNanoTokens)
-            if (!out.isNullOrBlank()) return Reply(out, links, source = "Knowledge · ${base?.title ?: ""} · ${Nano.engineShort}")
+            val asked = System.currentTimeMillis()
+            val out = Nano.generate("Answer the question in 2-5 plain sentences using these expert notes (cite [n] when used). If they don't cover it, say what you know and that it's general knowledge.\n\n$notes\n\nQuestion: $question", 0.25f, s.asstNanoTokens,
+                onText = { t -> streaming.value = t.ifBlank { null } }, onNote = { n -> streamNote.value = n })
+            val speed = DesktopAi.speed.value?.takeIf { it.at >= asked }?.label
+            if (!out.isNullOrBlank()) return Reply(out, links, source = "Knowledge · ${base?.title ?: ""} · ${speed ?: Nano.engineShort}")
         }
         val text = com.blacklab.app.knowledge.Text.bestSentences(top.entry.body, question, 4).joinToString(" ")
         return Reply(text + "\n\n— ${base?.title ?: "Knowledge"} › ${top.entry.title}", links, source = "Knowledge · offline")

@@ -31,6 +31,9 @@ class Secrets(context: Context) {
         const val DESKTOP_AI = "desktop_ai"
         const val DESKTOP_AI_URL = "desktop_ai_url"
         const val DESKTOP_AI_TAILNET_URL = "desktop_ai_tailnet_url"
+        /** The home AI server's gateway (desktop/ai-gateway, e.g. ff4) over Tailscale: its own key and address. */
+        const val AI_SERVER = "ai_server"
+        const val AI_SERVER_URL = "ai_server_url"
 
         /** Free keys: Google AI Studio (Gemini), Picovoice (wake word), OpenWeatherMap (weather & facility alerts). */
         const val GEMINI = "gemini"
@@ -44,7 +47,7 @@ class Secrets(context: Context) {
 
         val all = listOf(ELEVENLABS, DEV_KNOWLEDGE, GOOGLE_DRIVE, GMAIL, GOOGLE_KEEP, GEMINI, PICOVOICE, OPENWEATHER)
         /** Keys that may arrive by provisioning file or the desktop link (not shown in the key list). */
-        val provisionable = all + listOf(DESKTOP_AI, DESKTOP_AI_URL, DESKTOP_AI_TAILNET_URL, MS_CLIENT_ID)
+        val provisionable = all + listOf(DESKTOP_AI, DESKTOP_AI_URL, DESKTOP_AI_TAILNET_URL, AI_SERVER, AI_SERVER_URL, MS_CLIENT_ID)
         private const val ALIAS = "blacklab_secrets_v1"
     }
 

@@ -33,7 +33,9 @@ fun Context.isOnline(): Boolean {
 
 /**
  * Speaks assistant replies. ElevenLabs is used when online, allowed and within the monthly
- * character budget; otherwise the on-device Android voice (fully offline) takes over.
+ * character budget; otherwise the home AI server's voice (Kokoro on ff4, free and private, through the
+ * computer or directly over Tailscale), and then the on-device Android voice (fully offline).
+ * "Home AI voice" in settings uses the home voice only (no ElevenLabs credits).
  * ElevenLabs audio is cached by text + voice so repeated phrases cost nothing.
  */
 class Speaker(private val context: Context, private val app: AppContainer) {
@@ -91,14 +93,30 @@ class Speaker(private val context: Context, private val app: AppContainer) {
         if (text.isBlank()) return
         val s = app.settings.current
         val key = app.secrets.get(Secrets.ELEVENLABS)
-        val canEleven = key != null && !s.asstOfflineOnly && s.asstVoiceEngine != "DEVICE" && context.isOnline() &&
+        val canEleven = key != null && !s.asstOfflineOnly && s.asstVoiceEngine in setOf("AUTO", "ELEVENLABS") && context.isOnline() &&
             charsUsedThisMonth() + text.length <= s.asstElevenBudget
-        if (canEleven) {
-            app.appScope.launch {
-                val file = runCatching { elevenLabs(key!!, text) }.getOrNull()
-                withContext(Dispatchers.Main) { if (file != null) play(file) else speakDevice(text) }
+        val canHome = s.asstVoiceEngine in setOf("AUTO", "HOME") && (DesktopAi.usable || AiServer.usable)
+        if (!canEleven && !canHome) { speakDevice(text); return }
+        app.appScope.launch {
+            val eleven = if (canEleven) runCatching { elevenLabs(key!!, text) }.getOrNull() else null
+            val home = if (eleven == null && canHome) runCatching { homeVoice(text) }.getOrNull() else null
+            withContext(Dispatchers.Main) {
+                when {
+                    eleven != null -> play(eleven, "ElevenLabs")
+                    home != null -> play(home, "Home AI voice")
+                    else -> speakDevice(text)
+                }
             }
-        } else speakDevice(text)
+        }
+    }
+
+    /** Kokoro on the home AI server (through the computer, or straight to it when the computer is away). Cached by text. */
+    private suspend fun homeVoice(text: String): File? = withContext(Dispatchers.IO) {
+        val cached = File(cacheDir, "home-" + sha1(text) + ".mp3")
+        if (cached.length() > 0) return@withContext cached
+        val bytes = DesktopAi.speech(text) ?: AiServer.speech(text) ?: return@withContext null
+        cached.writeBytes(bytes)
+        cached
     }
 
     private fun speakDevice(text: String) {
@@ -111,8 +129,8 @@ class Speaker(private val context: Context, private val app: AppContainer) {
         }
     }
 
-    private fun play(file: File) {
-        lastEngine.value = "ElevenLabs"
+    private fun play(file: File, engine: String) {
+        lastEngine.value = engine
         player = MediaPlayer().apply {
             setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANT).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
             setDataSource(file.absolutePath)

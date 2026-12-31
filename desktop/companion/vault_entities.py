@@ -136,8 +136,9 @@ Document: {title}
 ---"""
 
 
-def llm_entities(title: str, text: str, model: str, host: str, timeout=180) -> dict[str, list[str]]:
-    body = {"model": model, "stream": False, "think": False, "format": SCHEMA, "options": {"temperature": 0, "num_ctx": 8192, "num_predict": 400},
+def llm_entities(title: str, text: str, model: str, host: str, timeout=180, num_ctx: int = 8192) -> dict[str, list[str]]:
+    # num_ctx: the model's own size (the caller asks ollama_state) — a different one makes Ollama reload the model
+    body = {"model": model, "stream": False, "think": False, "format": SCHEMA, "options": {"temperature": 0, "num_ctx": num_ctx, "num_predict": 400},
             "messages": [{"role": "user", "content": PROMPT.format(title=title, text=text)}]}
     req = urllib.request.Request(f"http://{host}/api/chat" if not host.startswith("http") else f"{host}/api/chat",
                                  data=json.dumps(body).encode(), headers={"Content-Type": "application/json"})
@@ -206,8 +207,10 @@ class Entities:
                 yield "vault:" + r, r, p.stem, body, True, [n["id"] for n in VN.primary(r, props)]
 
     def run(self, llm: bool = True, budget: int | None = None, model: str | None = None, host: str | None = None, mining=lambda: False,
-            progress=None, lock=None) -> dict:
+            progress=None, lock=None, ctx_for=None) -> dict:
+        # a background job: config "entities_model" (e.g. the quick model on its own GPU) keeps it off the chat model
         model = model or self.config.get("entities_model") or self.config.get("model", "qwen3:8b")
+        ctx = int(ctx_for(model)) if ctx_for else 8192
         host = host or self.config.get("ollama_host") or os.environ.get("OLLAMA_HOST", "127.0.0.1:11434")
         budget = int(self.config.get("entities_llm_per_pass", 60)) if budget is None else budget
         projects = sorted({Path(p).name for p in self.atlas.state.get("projects", {})} | {p.stem for p in self.v.root.glob("02 Projects/*.md")})
@@ -227,7 +230,7 @@ class Entities:
             if llm and llm_ok and not d.get("llm") and used < budget and not mining() and self.config.get("entities_llm", True) is not False:
                 excerpt = text[:2600] + ("\n…\n" + text[len(text) // 2: len(text) // 2 + 1000] if len(text) > 6000 else "")
                 try:
-                    found = verify(llm_entities(title, excerpt, model, host), text)
+                    found = verify(llm_entities(title, excerpt, model, host, num_ctx=ctx), text)
                     for k, names in found.items():
                         d["found"][k] = sorted(set(d["found"].get(k, [])) | names)
                     d["llm"] = True

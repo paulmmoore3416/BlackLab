@@ -30,7 +30,13 @@ import java.net.URL
 object DesktopAi {
     enum class State(val label: String) { NOT_PAIRED("Not paired — run ./daddyshome on the computer"), OFF("Turned off"), CHECKING("Checking…"), ONLINE("Connected"), OFFLINE("Computer not reachable") }
 
-    data class Status(val state: State = State.CHECKING, val model: String = "", val models: List<String> = emptyList(), val host: String = "", val checkedAt: Long = 0, val latencyMs: Long = 0, val note: String = "")
+    /** [server]: the AI server's short name ("ff4") when the companion uses one on another machine, else blank;
+     *  [serverLabel] what it is ("Alienware Area-51 R5"); [loaded] the models it has in memory right now. */
+    data class Status(val state: State = State.CHECKING, val model: String = "", val models: List<String> = emptyList(), val host: String = "", val checkedAt: Long = 0, val latencyMs: Long = 0, val note: String = "",
+                      val server: String = "", val serverLabel: String = "", val loaded: List<String> = emptyList())
+
+    /** How the last local-AI reply went (server, model, tok/s, cold load) — shown under replies and in settings. */
+    val speed = MutableStateFlow<AiSpeed?>(null)
 
     private val _status = MutableStateFlow(Status())
     val status: StateFlow<Status> = _status.asStateFlow()
@@ -87,11 +93,13 @@ object DesktopAi {
      */
     fun candidates(usbUrl: String?, tailnetUrl: String?): List<String> {
         val usb = (usbUrl?.takeIf { it.isNotBlank() } ?: DEFAULT_URL).trimEnd('/')
-        val tail = tailnetUrl?.trim()?.trimEnd('/')?.takeIf { u ->
-            runCatching { java.net.URI(u) }.getOrNull()?.let { it.scheme == "http" && it.host != null && tailnetHost.matches(it.host.lowercase()) } == true
-        }
+        val tail = tailnetUrl?.trim()?.trimEnd('/')?.takeIf { isTailnetUrl(it) }
         return listOfNotNull(usb, tail).distinct()
     }
+
+    /** True for http://<Tailscale address or *.ts.net name>[:port] — the only remote places a BlackLab key is sent. */
+    fun isTailnetUrl(u: String): Boolean =
+        runCatching { java.net.URI(u) }.getOrNull()?.let { it.scheme == "http" && it.host != null && tailnetHost.matches(it.host.lowercase()) } == true
 
     private val handOff = Regex("^(?:on (?:my |the )?(?:desktop|computer|pc|laptop)\\b|(?:ask|tell|have) (?:my |the )?(?:desktop|computer|pc|laptop)\\b|(?:desktop|computer)[:,])")
     private val bare = Regex("^(?:what'?s|whats|how'?s|hows|check|show)?\\s*(?:the |my )?(?:desktop|computer|pc|laptop)(?:'?s)? (?:ai|brain|model|llm|assistant)(?: status| connection)?$|^(?:desktop|computer) (?:status|connection)$|^(?:is|are) (?:the |my )?(?:desktop|computer|pc|laptop)(?:'?s)? (?:ai )?(?:up|down)$")
@@ -131,7 +139,10 @@ object DesktopAi {
                 tried.second.fold(
                     onSuccess = { j ->
                         val models = j.optJSONArray("models")?.let { a -> (0 until a.length()).map { a.getString(it) } }.orEmpty()
-                        if (j.optBoolean("ollama")) Status(State.ONLINE, j.optString("model"), models, j.optString("host"), System.currentTimeMillis(), System.currentTimeMillis() - t0)
+                        val srv = j.optJSONObject("server")
+                        val loaded = srv?.optJSONArray("loaded")?.let { a -> (0 until a.length()).mapNotNull { a.optJSONObject(it)?.optString("name") } }.orEmpty()
+                        if (j.optBoolean("ollama")) Status(State.ONLINE, j.optString("model"), models, j.optString("host"), System.currentTimeMillis(), System.currentTimeMillis() - t0,
+                            server = if (srv?.optBoolean("remote") == true) srv.optString("name") else "", serverLabel = srv?.optString("label").orEmpty(), loaded = loaded)
                             .let { st -> if (tried.first != routes().first()) st.copy(note = "via Tailscale") else st }
                         else Status(State.OFFLINE, note = "The companion is up but Ollama isn't — run ./daddyshome", checkedAt = System.currentTimeMillis())
                     },
@@ -150,9 +161,37 @@ object DesktopAi {
             withContext(Dispatchers.IO) {
                 runCatching {
                     callAny("POST", "/phone/generate", JSONObject().put("prompt", prompt).put("temperature", temperature.toDouble()).put("max_tokens", maxTokens), timeoutMs.toInt())
+                        .also { j -> AiWire.speedOf(j, _status.value.server)?.let { speed.value = it } }
                         .optString("text").trim().takeIf { it.isNotBlank() }
                 }.getOrElse { kick(); null } // one slow or failed reply isn't "offline": re-check instead of guessing
             }
+        }
+    }
+
+    /**
+     * [generate], streamed: [onText] gets the visible reply so far as the computer writes it, [onNote] "Warming up…"
+     * while the model loads. Null when the computer isn't reachable or fails (callers fall back, as with [generate]).
+     */
+    suspend fun generateStream(prompt: String, temperature: Float, maxTokens: Int, onText: (String) -> Unit, onNote: (String?) -> Unit,
+                               timeoutMs: Long = 120_000): String? {
+        if (!usable) return null
+        return lock.withLock {
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    val body = JSONObject().put("prompt", prompt).put("temperature", temperature.toDouble()).put("max_tokens", maxTokens)
+                    val j = AiWire.stream(base() + "/phone/generate", token(), body, timeoutMs.toInt(), onText, onNote)
+                    AiWire.speedOf(j, _status.value.server)?.let { speed.value = it }
+                    j.optString("text").trim().takeIf { it.isNotBlank() }
+                }.getOrElse { onNote(null); kick(); null }
+            }
+        }
+    }
+
+    /** The AI server's own voice (Kokoro on ff4, through the companion): MP3 bytes, or null when there isn't one. */
+    suspend fun speech(text: String, voice: String = ""): ByteArray? {
+        if (!usable) return null
+        return withContext(Dispatchers.IO) {
+            AiWire.audio(base() + "/phone/tts", token(), JSONObject().put("text", text).apply { if (voice.isNotBlank()) put("voice", voice) }, 30_000)
         }
     }
 

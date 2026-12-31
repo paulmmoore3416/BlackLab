@@ -137,7 +137,7 @@ class AtlasTest(unittest.TestCase):
         self.run_all()
         calls = []
 
-        def fake(title, text, model, host, timeout=180):
+        def fake(title, text, model, host, timeout=180, num_ctx=8192):
             calls.append(title)
             return {"people": ["Jane Smith", "Invented Person"], "organizations": ["ASHE"], "places": [], "topics": ["exam prep"]}
         old = E.llm_entities

@@ -140,11 +140,17 @@ fun AssistantSettingsScreen() {
                         Icon(Icons.Rounded.Computer, null, tint = MaterialTheme.colorScheme.primary)
                         Spacer(Modifier.size(12.dp))
                         Column(Modifier.weight(1f)) {
-                            Text(if (dst.state == com.blacklab.app.assistant.DesktopAi.State.ONLINE) "Connected · ${dst.model}" else dst.state.label, style = MaterialTheme.typography.titleSmall)
+                            Text(if (dst.state == com.blacklab.app.assistant.DesktopAi.State.ONLINE) "Connected · ${dst.model.substringBefore(":latest")}" + (if (dst.server.isNotBlank()) " on ${dst.server}" else "")
+                                 else dst.state.label, style = MaterialTheme.typography.titleSmall)
                             Text(when (dst.state) {
-                                com.blacklab.app.assistant.DesktopAi.State.ONLINE -> "${dst.latencyMs} ms · ${dst.models.size} models on the computer" + (dst.host.takeIf { it.isNotBlank() }?.let { " · $it" } ?: "")
+                                com.blacklab.app.assistant.DesktopAi.State.ONLINE ->
+                                    (if (dst.server.isNotBlank()) "${dst.serverLabel.ifBlank { dst.server }} through ${dst.host} · " else "") +
+                                        "${dst.latencyMs} ms · ${dst.models.size} models" + (if (dst.server.isBlank()) dst.host.takeIf { it.isNotBlank() }?.let { " · $it" } ?: "" else "") +
+                                        (if (dst.loaded.isNotEmpty()) "\nIn memory: " + dst.loaded.joinToString(", ") { it.substringBefore(":latest") } else "")
                                 else -> dst.note.ifBlank { "Uses Ollama on the computer through BlackLab Desktop over USB or Wireless debugging" }
                             }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            val sp by com.blacklab.app.assistant.DesktopAi.speed.collectAsStateWithLifecycle()
+                            sp?.let { Text("Last reply: ${it.label} · ${"%.1f".format(it.seconds)} s", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) }
                         }
                         OutlinedButton(onClick = { scope.launch { com.blacklab.app.assistant.DesktopAi.probe() } }) { Text("Test") }
                     }
@@ -160,6 +166,11 @@ fun AssistantSettingsScreen() {
                         (jobs.joinToString("\n") { "• ${it.title}: ${it.progress}" } + if (waiting > 0) "\n• $waiting waiting to send" else "").trim(),
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 4.dp))
                     Text("Set up: plug the phone into the computer (or pair Wireless debugging), run ./daddyshome there, then open BlackLab once. Requests stay inside the USB / adb link and carry a key only this phone has.",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
+                    val ai by com.blacklab.app.assistant.AiServer.status.collectAsStateWithLifecycle()
+                    if (ai.state != com.blacklab.app.assistant.AiServer.State.NOT_SET) Text(
+                        "When the computer is away: ${ai.name.ifBlank { "home AI server" }} directly over Tailscale — ${ai.state.label.lowercase()}" +
+                            (if (ai.state == com.blacklab.app.assistant.AiServer.State.ONLINE) " (${ai.model.substringBefore(":latest")}, ${ai.latencyMs} ms)" else ""),
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
                 }
             }
